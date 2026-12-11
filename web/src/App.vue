@@ -100,12 +100,13 @@ async function compressPhoto(file, index) {
 }
 async function onFiles(event) {
   error.value = ''
-  const selected = Array.from(event.target.files || []).slice(0, 3)
-  if (selected.length > 3) {
+  const allSelected = Array.from(event.target.files || [])
+  if (allSelected.length > 3) {
     error.value = 'Puedes adjuntar como máximo 3 fotografías.'
     event.target.value = ''
     return
   }
+  const selected = allSelected
   if (!selected.length) {
     form.value.files = []
     return
