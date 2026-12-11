@@ -84,7 +84,21 @@ function updateMarkers() {
   reports.value.forEach(item => {
     if (item.latitude && item.longitude) {
       const marker = L.marker([item.latitude, item.longitude]).addTo(map)
-        .bindPopup('<strong>Reporte comunitario</strong><br>' + escapeHtml(item.location_text || item.district || 'Piura') + '<br>' + escapeHtml(item.category_label || item.category))
+        .bindPopup('<strong>Reporte ciudadano revisado</strong><br>' + escapeHtml(item.location_text || item.district || 'Piura') + '<br>' + escapeHtml(item.category))
+      mapMarkers.push(marker)
+    }
+  })
+  roadStatuses.value.forEach(item => {
+    if (item.latitude && item.longitude) {
+      const marker = L.circleMarker([item.latitude, item.longitude], {radius:8,color:item.status==='blocked'?'#c0392b':item.status==='affected'?'#d58a21':'#159a78',fillOpacity:.8})
+        .addTo(map).bindPopup('<strong>Estado de vía</strong><br>'+escapeHtml(item.title)+'<br>'+escapeHtml(item.status)+'<br>'+escapeHtml(item.location_text))
+      mapMarkers.push(marker)
+    }
+  })
+  directoryItems.value.forEach(item => {
+    if (item.latitude && item.longitude) {
+      const marker = L.circleMarker([item.latitude, item.longitude], {radius:6,color:'#2477a5',fillOpacity:.85})
+        .addTo(map).bindPopup('<strong>'+escapeHtml(item.name)+'</strong><br>'+escapeHtml(item.category)+'<br>'+escapeHtml(item.address))
       mapMarkers.push(marker)
     }
   })
@@ -147,7 +161,7 @@ async function loadPublicData() {
  if(!API)return
  try {
   const [a,r,d]=await Promise.all([fetch(API+'/api/official-alerts').then(x=>x.json()),fetch(API+'/api/road-status').then(x=>x.json()),fetch(API+'/api/directory').then(x=>x.json())])
-  officialAlerts.value=a.alerts||[];roadStatuses.value=r.items||[];directoryItems.value=d.items||[]
+  officialAlerts.value=a.alerts||[];roadStatuses.value=r.items||[];directoryItems.value=d.items||[];updateMarkers()
  } catch(e){console.warn('Complementary data unavailable',e)}
 }
 async function adminRequest(path,options={}) {
@@ -294,7 +308,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
         <div class="section-heading reports-heading"><div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>Solo se muestran reportes aprobados por moderación. Verifica siempre su fecha.</p></div><span class="count-chip">{{ reports.length }} reportes publicados</span></div>
         <div class="filters"><button :class="{selected:activeTab==='todos'}" @click="activeTab='todos'">Todos</button><button v-for="item in categories.filter(x=>publicCategories.includes(x.value))" :key="item.value" :class="{selected:activeTab===item.value}" @click="activeTab=item.value">{{ item.label }}</button></div>
         <div v-if="loadingReports" class="empty-state"><h3>Cargando reportes…</h3></div>
-        <div v-else-if="visibleReports.length" class="report-list"><article v-for="item in visibleReports" :key="item.id" class="report-card"><div class="report-card-top"><span>{{ categories.find(x=>x.value===item.category)?.label || 'Información comunitaria' }}</span><span>Revisado</span></div><h3>{{ item.district || 'Piura' }} · {{ item.location_text || 'Ubicación referencial' }}</h3><p>{{ item.description }}</p><div v-if="item.photos?.length" class="report-photos"><a v-for="(photo, index) in item.photos" :key="photo" :href="photo" target="_blank" rel="noreferrer"><img :src="photo" :alt="'Fotografía del reporte ' + (index + 1)" loading="lazy" /></a></div><small>Hecho: {{ formatDate(item.incident_at) }} · Publicado: {{ formatDate(item.created_at) }}</small><div class="confirm-actions"><button @click="confirmReport(item,'continua')">Sigue ocurriendo</button><button @click="confirmReport(item,'resuelto')">Resuelto</button><button @click="confirmReport(item,'incorrecto')">Información incorrecta</button></div></article></div>
+        <div v-else-if="visibleReports.length" class="report-list"><article v-for="item in visibleReports" :key="item.id" class="report-card"><div class="report-card-top"><span>{{ categories.find(x=>x.value===item.category)?.label || 'Información comunitaria' }}</span><span>Revisado</span></div><h3>{{ item.district || 'Piura' }} · {{ item.location_text || 'Ubicación referencial' }}</h3><p>{{ item.description }}</p><div v-if="item.photos?.length" class="report-photos"><a v-for="(photo, index) in item.photos" :key="photo" :href="photo" target="_blank" rel="noreferrer"><img :src="photo" :alt="'Fotografía del reporte ' + (index + 1)" loading="lazy" /></a></div><small>Hecho: {{ formatDate(item.incident_at) }} · Publicado: {{ formatDate(item.created_at) }} · Confirmaciones: {{ item.confirmations_count || 0 }}</small><div class="confirm-actions"><button @click="confirmReport(item,'continua')">Sigue ocurriendo</button><button @click="confirmReport(item,'resuelto')">Resuelto</button><button @click="confirmReport(item,'incorrecto')">Información incorrecta</button></div></article></div>
         <div v-else class="empty-state"><div class="empty-symbol">◎</div><h3>Aún no hay reportes publicados</h3><p>{{ API ? 'Cuando un reporte sea revisado y aprobado, aparecerá aquí.' : 'El formulario se activará cuando se conecte el servicio de recepción. Por ahora no se guardan envíos.' }}</p></div>
       </div></section>
 
