@@ -24,6 +24,7 @@ const adminBusy = ref(false)
 const adminError = ref('')
 const adminMessage = ref('')
 const adminReports = ref([])
+const adminPhotoUrls = ref({})
 const adminHelp = ref([])
 const adminAlerts = ref([])
 const adminDirectory = ref([])
@@ -229,12 +230,15 @@ async function loadAdmin() {
  try {
   const [r,h,a,d,w]=await Promise.all([adminRequest('/api/admin/reports?status='+adminStatus.value),adminRequest('/api/admin/help-requests'),adminRequest('/api/admin/alerts'),adminRequest('/api/admin/directory'),adminRequest('/api/admin/roads')])
   adminReports.value=r.reports||[];adminHelp.value=h.requests||[];adminAlerts.value=a.alerts||[];adminDirectory.value=d.items||[];adminRoads.value=w.items||[]
+  Object.values(adminPhotoUrls.value).flat().forEach(url=>URL.revokeObjectURL(url));
+  const photoEntries=await Promise.all(adminReports.value.map(async report=>{const urls=await Promise.all((report.photos||[]).map(async imageId=>{try{const response=await fetch(API+'/api/admin/images/'+imageId,{headers:{Authorization:'Bearer '+adminToken.value}});if(!response.ok)return null;return URL.createObjectURL(await response.blob())}catch{return null}}));return [report.id,urls.filter(Boolean)]}));
+  adminPhotoUrls.value=Object.fromEntries(photoEntries);
   adminLogged.value=true;sessionStorage.setItem('pa_admin_token',adminToken.value)
  } catch(e){adminLogged.value=false;sessionStorage.removeItem('pa_admin_token');adminError.value=e.message}
  finally{adminBusy.value=false}
 }
 async function adminLogin(){if(!adminToken.value.trim()){adminError.value='Ingresa la clave administrativa.';return}await loadAdmin()}
-function adminLogout(){adminLogged.value=false;adminToken.value='';sessionStorage.removeItem('pa_admin_token')}
+function adminLogout(){Object.values(adminPhotoUrls.value).flat().forEach(url=>URL.revokeObjectURL(url));adminPhotoUrls.value={};adminLogged.value=false;adminToken.value='';sessionStorage.removeItem('pa_admin_token')}
 async function reviewReport(item,status){try{await adminRequest('/api/admin/reports/'+item.id,{method:'PATCH',body:JSON.stringify({status})});adminMessage.value='Moderación guardada.';await loadAdmin();await loadReports()}catch(e){adminError.value=e.message}}
 async function updateHelp(item,status){try{await adminRequest('/api/admin/help-requests/'+item.id,{method:'PATCH',body:JSON.stringify({status,internal_notes:item.internal_notes||''})});await loadAdmin()}catch(e){adminError.value=e.message}}
 async function createAlert(){try{await adminRequest('/api/admin/alerts',{method:'POST',body:JSON.stringify({...alertForm.value,starts_at:Math.floor(Date.now()/1000)})});alertForm.value={title:'',message:'',authority:'',source_url:'',severity:'moderada',district:'',area_text:'',status:'draft'};adminMessage.value='Alerta guardada.';await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
@@ -390,7 +394,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
         <div v-else class="admin-dashboard">
           <div class="admin-toolbar"><strong>Sesión administrativa activa</strong><button class="location-button" @click="adminLogout">Cerrar sesión</button><button class="location-button" @click="loadAdmin">Actualizar</button></div>
           <div class="admin-block"><div class="admin-block-head"><h3>Moderación de reportes</h3><select v-model="adminStatus" @change="loadAdmin"><option value="pending">Pendientes</option><option value="approved">Aprobados</option><option value="rejected">Rechazados</option></select></div>
-            <article v-for="item in adminReports" :key="item.id" class="admin-item"><div><strong>{{ item.category }} · {{ item.district || 'Piura' }}</strong><p>{{ item.description }}</p><small>{{ item.location_text }} · {{ formatDate(item.incident_at) }}</small><div v-if="item.contact_name || item.contact_phone" class="admin-private">Contacto privado: {{ item.contact_name }} · {{ item.contact_phone }}</div></div><div class="admin-actions" v-if="adminStatus==='pending'"><button @click="reviewReport(item,'approved')">Aprobar</button><button class="danger" @click="reviewReport(item,'rejected')">Rechazar</button></div></article><p v-if="!adminReports.length" class="admin-empty">No hay reportes en este estado.</p>
+            <article v-for="item in adminReports" :key="item.id" class="admin-item"><div><strong>{{ item.category }} · {{ item.district || 'Piura' }}</strong><p>{{ item.description }}</p><small>{{ item.location_text }} · {{ formatDate(item.incident_at) }}</small><div v-if="adminPhotoUrls[item.id]?.length" class="report-photos admin-report-photos"><img v-for="(photo,index) in adminPhotoUrls[item.id]" :key="index" :src="photo" :alt="'Fotografía adjunta ' + (index+1)" loading="lazy" /></div><div v-if="item.contact_name || item.contact_phone" class="admin-private">Contacto privado: {{ item.contact_name }} · {{ item.contact_phone }}</div></div><div class="admin-actions" v-if="adminStatus==='pending'"><button @click="reviewReport(item,'approved')">Aprobar</button><button class="danger" @click="reviewReport(item,'rejected')">Rechazar</button></div></article><p v-if="!adminReports.length" class="admin-empty">No hay reportes en este estado.</p>
           </div>
           <div class="admin-block"><h3>Solicitudes privadas de ayuda</h3><p class="admin-help-note">Información confidencial: solo visible para administración.</p>
             <article v-for="item in adminHelp" :key="item.id" class="admin-item"><div><strong>{{ item.assistance_type || item.description }}</strong><p>{{ item.contact_name || 'Sin nombre' }} · {{ item.contact_phone || 'Sin teléfono' }}</p><small>{{ item.precise_location || item.location_text }} · {{ formatDate(item.created_at) }}</small><textarea v-model="item.internal_notes" rows="2" placeholder="Notas internas"></textarea></div><select v-model="item.assigned_status" @change="updateHelp(item,item.assigned_status)"><option value="pending">Pendiente</option><option value="contacted">Contactado</option><option value="in_progress">En gestión</option><option value="resolved">Resuelto</option><option value="closed">Cerrado</option></select></article><p v-if="!adminHelp.length" class="admin-empty">No hay solicitudes.</p>
