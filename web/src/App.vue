@@ -1,127 +1,191 @@
 <script setup>
-import { onMounted, onBeforeUnmount, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import L from 'leaflet'
 
+const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
 const mapElement = ref(null)
+const reports = ref([])
+const loadingReports = ref(false)
+const submitting = ref(false)
+const message = ref('')
+const error = ref('')
+const activeTab = ref('todos')
+const mapMarkers = []
 let map
 
+const form = ref({
+  category: 'inundacion',
+  description: '',
+  district: '',
+  location_text: '',
+  latitude: '',
+  longitude: '',
+  incident_at: new Date().toISOString().slice(0, 16),
+  contact_name: '',
+  contact_phone: '',
+  files: []
+})
+const categories = [
+  { value: 'inundacion', label: 'Lluvia o inundación' },
+  { value: 'via_bloqueada', label: 'Vía bloqueada o afectada' },
+  { value: 'riesgo', label: 'Situación de riesgo' },
+  { value: 'servicio', label: 'Servicio básico afectado' },
+  { value: 'informacion', label: 'Información comunitaria' },
+  { value: 'ayuda_privada', label: 'Solicitar ayuda (privado)' }
+]
+const publicCategories = ['inundacion', 'via_bloqueada', 'riesgo', 'servicio', 'informacion']
+const visibleReports = computed(() => activeTab.value === 'todos'
+  ? reports.value
+  : reports.value.filter(item => item.category === activeTab.value))
+
+async function loadReports() {
+  if (!API) return
+  loadingReports.value = true
+  try {
+    const response = await fetch(API + '/api/reports')
+    if (!response.ok) throw new Error('No se pudieron consultar los reportes.')
+    const data = await response.json()
+    reports.value = Array.isArray(data.reports) ? data.reports : []
+    updateMarkers()
+  } catch (e) {
+    error.value = e.message || 'No fue posible conectar con el servicio.'
+  } finally {
+    loadingReports.value = false
+  }
+}
+function updateMarkers() {
+  if (!map) return
+  mapMarkers.forEach(marker => marker.remove())
+  mapMarkers.length = 0
+  reports.value.forEach(item => {
+    if (item.latitude && item.longitude) {
+      const marker = L.marker([item.latitude, item.longitude]).addTo(map)
+        .bindPopup('<strong>Reporte comunitario</strong><br>' + escapeHtml(item.location_text || item.district || 'Piura') + '<br>' + escapeHtml(item.category_label || item.category))
+      mapMarkers.push(marker)
+    }
+  })
+}
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))
+}
+function onFiles(event) {
+  form.value.files = Array.from(event.target.files || []).slice(0, 3)
+}
+function useLocation() {
+  error.value = ''
+  if (!navigator.geolocation) {
+    error.value = 'Tu navegador no permite obtener la ubicación. Puedes escribir una referencia manual.'
+    return
+  }
+  navigator.geolocation.getCurrentPosition(position => {
+    form.value.latitude = position.coords.latitude.toFixed(7)
+    form.value.longitude = position.coords.longitude.toFixed(7)
+    message.value = 'Ubicación obtenida. Recuerda comprobar que el punto sea correcto.'
+  }, () => {
+    error.value = 'No se pudo obtener tu ubicación. Revisa los permisos del navegador o ingresa una referencia manual.'
+  }, { enableHighAccuracy: true, timeout: 12000 })
+}
+async function submitReport() {
+  error.value = ''
+  message.value = ''
+  if (!API) {
+    error.value = 'El servicio de recepción todavía no está conectado. No se ha enviado ni guardado tu reporte.'
+    return
+  }
+  if (form.value.description.trim().length < 20) {
+    error.value = 'Describe lo ocurrido con al menos 20 caracteres.'
+    return
+  }
+  if (!form.value.district.trim() && !form.value.location_text.trim()) {
+    error.value = 'Indica el distrito o una referencia de ubicación.'
+    return
+  }
+  if (form.value.files.length > 3 || form.value.files.some(file => file.size > 5 * 1024 * 1024)) {
+    error.value = 'Puedes adjuntar hasta 3 fotos de máximo 5 MB cada una.'
+    return
+  }
+  const body = new FormData()
+  Object.entries(form.value).forEach(([key, value]) => {
+    if (key === 'files') value.forEach(file => body.append('photos', file))
+    else body.append(key, value ?? '')
+  })
+  submitting.value = true
+  try {
+    const response = await fetch(API + '/api/reports', { method: 'POST', body })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'No se pudo enviar el reporte.')
+    message.value = result.message || 'Reporte recibido y enviado a revisión.'
+    form.value = { category: 'inundacion', description: '', district: '', location_text: '', latitude: '', longitude: '', incident_at: new Date().toISOString().slice(0, 16), contact_name: '', contact_phone: '', files: [] }
+    const input = document.getElementById('report-photos')
+    if (input) input.value = ''
+    await loadReports()
+  } catch (e) {
+    error.value = e.message || 'Ocurrió un error al enviar el reporte.'
+  } finally {
+    submitting.value = false
+  }
+}
 onMounted(() => {
   map = L.map(mapElement.value, { scrollWheelZoom: false }).setView([-5.1945, -80.6328], 12)
-  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-  }).addTo(map)
-  L.marker([-5.1945, -80.6328]).addTo(map).bindPopup('Centro de Piura')
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map)
+  L.marker([-5.1945, -80.6328]).addTo(map).bindPopup('Centro de Piura · referencia')
+  loadReports()
 })
-
-onBeforeUnmount(() => {
-  if (map) map.remove()
-})
-
-const activeTab = ref('todos')
-const tabs = [
-  { id: 'todos', label: 'Todos' },
-  { id: 'lluvias', label: 'Lluvias e inundaciones' },
-  { id: 'vias', label: 'Vías y tránsito' },
-  { id: 'servicios', label: 'Servicios' }
-]
+onBeforeUnmount(() => { if (map) map.remove() })
 </script>
 
 <template>
   <div class="site-shell">
-    <div class="topline">
-      <div class="container top-line-inner">
-        <span><span class="live-dot"></span> Información comunitaria de Piura</span>
-        <span class="top-note">Consulta siempre las fuentes oficiales ante una emergencia</span>
-      </div>
-    </div>
-
-    <header class="header">
-      <div class="container nav">
-        <a class="brand" href="#" aria-label="Piura Alerta, inicio">
-          <span class="brand-mark">PA</span>
-          <span><strong>PIURA</strong><b>ALERTA</b></span>
-        </a>
-        <nav class="nav-links">
-          <a href="#mapa">Mapa</a>
-          <a href="#reportes">Reportes</a>
-          <a href="#ayuda">Información útil</a>
-        </nav>
-        <a class="nav-action" href="#estado">Ver situación <span>↗</span></a>
-      </div>
-    </header>
-
+    <div class="topline"><div class="container top-line-inner"><span><span class="live-dot"></span> Información comunitaria de Piura</span><span class="top-note">Consulta siempre las fuentes oficiales ante una emergencia</span></div></div>
+    <header class="header"><div class="container nav">
+      <a class="brand" href="#" aria-label="Piura Alerta, inicio"><span class="brand-mark">PA</span><span><strong>PIURA</strong><b>ALERTA</b></span></a>
+      <nav class="nav-links"><a href="#mapa">Mapa</a><a href="#reportes">Reportes</a><a href="#publicar">Publicar</a><a href="#ayuda">Información útil</a></nav>
+      <a class="nav-action" href="#publicar">Publicar información <span>＋</span></a>
+    </div></header>
     <main>
-      <section class="hero" id="estado">
-        <div class="container hero-grid">
-          <div class="hero-copy">
-            <div class="eyebrow"><span class="eyebrow-line"></span> PIURA, PERÚ</div>
-            <h1>La información<br />también <em>protege.</em></h1>
-            <p class="hero-lead">Un espacio para consultar información comunitaria, ubicar reportes y mantenernos atentos a lo que sucede en nuestra ciudad.</p>
-            <div class="hero-actions">
-              <a class="btn-primary" href="#reportes">Explorar reportes <span>→</span></a>
-              <a class="btn-secondary" href="#mapa">Ver mapa de Piura</a>
-            </div>
-            <div class="hero-foot"><span class="shield">✓</span> Verifica la fecha y procedencia de cada información.</div>
-          </div>
-          <div class="hero-panel">
-            <div class="panel-head"><span>ESTADO DE LA PLATAFORMA</span><span class="status-pill"><i></i> Versión inicial</span></div>
-            <div class="panel-main">
-              <div class="panel-icon">⌁</div>
-              <h2>Estamos preparando el espacio comunitario.</h2>
-              <p>Los reportes ciudadanos y las alertas todavía no están habilitados. No hay información de incidentes en tiempo real en esta versión.</p>
-            </div>
-            <div class="panel-bottom"><span>PIURA ALERTA</span><span>INFORMACIÓN EN DESARROLLO</span></div>
-          </div>
+      <section class="hero" id="estado"><div class="container hero-grid">
+        <div class="hero-copy"><div class="eyebrow"><span class="eyebrow-line"></span> PIURA, PERÚ</div>
+          <h1>La información<br />también <em>protege.</em></h1>
+          <p class="hero-lead">Consulta reportes comunitarios, ubica situaciones en el mapa y comparte información útil para nuestra ciudad.</p>
+          <div class="hero-actions"><a class="btn-primary" href="#publicar">Publicar información <span>→</span></a><a class="btn-secondary" href="#mapa">Ver mapa de Piura</a></div>
+          <div class="hero-foot"><span class="shield">✓</span> Los reportes ciudadanos se revisan antes de publicarse.</div>
         </div>
-      </section>
-
-      <section class="notice-wrap">
-        <div class="container">
-          <div class="notice">
-            <span class="notice-icon">i</span>
-            <p><strong>Importante:</strong> esta plataforma está en etapa inicial. No sustituye a Defensa Civil, Policía, Bomberos ni a los canales oficiales de emergencia. No uses este sitio como única fuente para tomar decisiones de seguridad.</p>
-          </div>
+        <div class="hero-panel"><div class="panel-head"><span>ESTADO DE LA PLATAFORMA</span><span class="status-pill"><i></i> Comunidad</span></div>
+          <div class="panel-main"><div class="panel-icon">⌁</div><h2>Información local, con fecha y ubicación.</h2><p>Los reportes enviados pasan por revisión. Una publicación ciudadana no equivale a una alerta oficial ni confirma por sí sola una emergencia.</p></div>
+          <div class="panel-bottom"><span>PIURA ALERTA</span><span>REPORTES COMUNITARIOS</span></div></div>
+      </div></section>
+      <section class="notice-wrap"><div class="container"><div class="notice"><span class="notice-icon">i</span><p><strong>Importante:</strong> esta plataforma no sustituye a Defensa Civil, Policía, Bomberos ni a los canales oficiales. Ante peligro inmediato, comunícate con los servicios de emergencia y sigue las indicaciones de las autoridades.</p></div></div></section>
+      <section class="section publish-section" id="publicar"><div class="container publish-grid">
+        <div><div class="eyebrow">PARTICIPA</div><h2>Comparte información de tu zona</h2><p class="section-intro">No necesitas crear una cuenta. Completa los datos que conozcas; evita publicar información personal de otras personas.</p>
+          <div class="privacy-note"><strong>Tu privacidad importa.</strong><span>Los reportes normales no muestran tus datos de contacto. Las solicitudes de ayuda se mantienen privadas y no aparecen en el mapa ni en el muro público.</span></div>
         </div>
-      </section>
-
-      <section class="section map-section" id="mapa">
-        <div class="container">
-          <div class="section-heading">
-            <div><div class="eyebrow">UBICACIÓN</div><h2>Piura en el mapa</h2><p>Mapa de referencia de la ciudad. Aún no contiene reportes geolocalizados.</p></div>
-            <span class="map-label"><span class="map-dot"></span> Mapa base · OpenStreetMap</span>
-          </div>
-          <div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa de referencia de Piura"></div><div class="map-caption">Centro de Piura · Ubicación referencial</div></div>
-        </div>
-      </section>
-
-      <section class="section reports-section" id="reportes">
-        <div class="container">
-          <div class="section-heading reports-heading">
-            <div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>En esta sección aparecerán los reportes compartidos por la comunidad, con fecha y estado de revisión.</p></div>
-            <span class="count-chip">0 reportes publicados</span>
-          </div>
-          <div class="filters" role="group" aria-label="Filtrar reportes">
-            <button v-for="tab in tabs" :key="tab.id" :class="{ selected: activeTab === tab.id }" @click="activeTab = tab.id">{{ tab.label }}</button>
-          </div>
-          <div class="empty-state">
-            <div class="empty-symbol">◎</div>
-            <h3>Aún no hay reportes publicados</h3>
-            <p>Cuando el sistema de recepción y moderación esté habilitado, aquí podrás consultar los reportes de la comunidad.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="help-section" id="ayuda">
-        <div class="container help-grid">
-          <div><div class="eyebrow light">INFORMACIÓN ÚTIL</div><h2>Prepárate y mantente informado.</h2><p>Consulta los comunicados y recomendaciones de las autoridades competentes. Esta sección se completará con directorios y fuentes verificadas.</p></div>
-          <a class="official-link" href="https://www.gob.pe/indeci" target="_blank" rel="noreferrer"><span>INDECI · GOB.PE</span><strong>Consultar información oficial <b>↗</b></strong></a>
-        </div>
-      </section>
+        <form class="report-form" @submit.prevent="submitReport">
+          <div class="form-title"><strong>Nuevo reporte</strong><span>Los campos con * son obligatorios</span></div>
+          <label>Tipo de información *</label><select v-model="form.category" required><option v-for="item in categories" :key="item.value" :value="item.value">{{ item.label }}</option></select>
+          <div class="form-row"><div><label>Distrito</label><input v-model.trim="form.district" maxlength="80" placeholder="Ej. Piura, Castilla, Catacaos" /></div><div><label>Fecha y hora del hecho *</label><input v-model="form.incident_at" type="datetime-local" required /></div></div>
+          <label>Ubicación o referencia *</label><input v-model.trim="form.location_text" maxlength="180" placeholder="Calle, urbanización, referencia o sector" required />
+          <div class="location-actions"><button type="button" class="location-button" @click="useLocation">◎ Usar mi ubicación actual</button><span v-if="form.latitude && form.longitude">Ubicación agregada ✓</span></div>
+          <label>Describe lo ocurrido * <small>(mínimo 20 caracteres)</small></label><textarea v-model.trim="form.description" minlength="20" maxlength="1500" rows="4" placeholder="Indica qué sucede, desde cuándo y qué tan extensa es la situación..." required></textarea>
+          <label>Fotografías <small>(opcional, máximo 3; 5 MB cada una)</small></label><input id="report-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple @change="onFiles" />
+          <div v-if="form.category === 'ayuda_privada'" class="private-fields"><strong>Solicitud privada de ayuda</strong><p>Estos datos solo estarán disponibles para personal autorizado. No se mostrarán públicamente.</p><label>Nombre de contacto</label><input v-model.trim="form.contact_name" maxlength="100" placeholder="Tu nombre (opcional)" /><label>Teléfono de contacto</label><input v-model.trim="form.contact_phone" maxlength="30" inputmode="tel" placeholder="Número para que puedan contactarte" /></div>
+          <p v-if="error" class="form-feedback error" role="alert">{{ error }}</p><p v-if="message" class="form-feedback success" role="status">{{ message }}</p>
+          <button class="submit-button" type="submit" :disabled="submitting">{{ submitting ? 'Enviando…' : 'Enviar para revisión' }} <span>→</span></button>
+          <p class="form-foot">Al enviar, confirmas que compartes esta información de buena fe. No publiques rumores ni datos privados de terceros.</p>
+        </form>
+      </div></section>
+      <section class="section map-section" id="mapa"><div class="container">
+        <div class="section-heading"><div><div class="eyebrow">UBICACIÓN</div><h2>Piura en el mapa</h2><p>Los marcadores corresponden únicamente a reportes ciudadanos aprobados.</p></div><span class="map-label"><span class="map-dot"></span> OpenStreetMap</span></div>
+        <div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa de reportes de Piura"></div><div class="map-caption">Piura · Mapa de referencia</div></div>
+      </div></section>
+      <section class="section reports-section" id="reportes"><div class="container">
+        <div class="section-heading reports-heading"><div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>Solo se muestran reportes aprobados por moderación. Verifica siempre su fecha.</p></div><span class="count-chip">{{ reports.length }} reportes publicados</span></div>
+        <div class="filters"><button :class="{selected:activeTab==='todos'}" @click="activeTab='todos'">Todos</button><button v-for="item in categories.filter(x=>publicCategories.includes(x.value))" :key="item.value" :class="{selected:activeTab===item.value}" @click="activeTab=item.value">{{ item.label }}</button></div>
+        <div v-if="loadingReports" class="empty-state"><h3>Cargando reportes…</h3></div>
+        <div v-else-if="visibleReports.length" class="report-list"><article v-for="item in visibleReports" :key="item.id" class="report-card"><div class="report-card-top"><span>{{ categories.find(x=>x.value===item.category)?.label || 'Información comunitaria' }}</span><span>Revisado</span></div><h3>{{ item.district || 'Piura' }} · {{ item.location_text || 'Ubicación referencial' }}</h3><p>{{ item.description }}</p><small>Hecho: {{ new Date(item.incident_at).toLocaleString('es-PE') }} · Publicado: {{ new Date(item.created_at).toLocaleString('es-PE') }}</small></article></div>
+        <div v-else class="empty-state"><div class="empty-symbol">◎</div><h3>Aún no hay reportes publicados</h3><p>{{ API ? 'Cuando un reporte sea revisado y aprobado, aparecerá aquí.' : 'El formulario se activará cuando se conecte el servicio de recepción. Por ahora no se guardan envíos.' }}</p></div>
+      </div></section>
+      <section class="help-section" id="ayuda"><div class="container help-grid"><div><div class="eyebrow light">INFORMACIÓN ÚTIL</div><h2>Prepárate y mantente informado.</h2><p>Consulta los comunicados y recomendaciones de las autoridades competentes. Los directorios de salud, bomberos, refugios y vías se incorporarán con datos verificados.</p></div><a class="official-link" href="https://www.gob.pe/indeci" target="_blank" rel="noreferrer"><span>INDECI · GOB.PE</span><strong>Consultar información oficial <b>↗</b></strong></a></div></section>
     </main>
-
-    <footer class="footer">
-      <div class="container footer-inner"><a class="brand footer-brand" href="#"><span class="brand-mark">PA</span><span><strong>PIURA</strong><b>ALERTA</b></span></a><p>Proyecto comunitario independiente · Piura, Perú</p><span>© 2026 Piura Alerta</span></div>
-      <div class="container footer-disclaimer">La información de terceros debe verificarse antes de actuar. En caso de peligro inmediato, comunícate con los servicios oficiales de emergencia.</div>
-    </footer>
+    <footer class="footer"><div class="container footer-inner"><a class="brand footer-brand" href="#"><span class="brand-mark">PA</span><span><strong>PIURA</strong><b>ALERTA</b></span></a><p>Proyecto comunitario independiente · Piura, Perú</p><span>© 2026 Piura Alerta</span></div><div class="container footer-disclaimer">La información comunitaria no reemplaza las alertas oficiales. Verifica siempre la fuente y la fecha antes de actuar.</div></footer>
   </div>
 </template>

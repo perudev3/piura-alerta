@@ -1,0 +1,15 @@
+name = "piura-alerta-api"
+main = "src/index.js"
+compatibility_date = "2026-12-11"
+
+[vars]
+ALLOWED_ORIGIN = "https://piura-alerta.vercel.app"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "piura-alerta-db"
+database_id = "REEMPLAZAR_CON_DATABASE_ID"
+
+[[r2_buckets]]
+binding = "PHOTOS"
+bucket_name = "piura-alerta-fotos"

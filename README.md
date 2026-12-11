@@ -1,30 +1,14 @@
 # Piura Alerta
 
-Plataforma web comunitaria en desarrollo para consultar información y reportes relacionados con Piura.
+Plataforma web comunitaria en desarrollo para consultar y compartir información de Piura.
 
 ## Estructura
+- `web/`: frontend responsive Vue 3 + Vite + Leaflet.
+- `api/`: Cloudflare Worker, esquema D1 y almacenamiento de fotografías en R2.
 
-- `web/`: aplicación pública Vue 3 + Vite.
-- Mapa base con Leaflet y OpenStreetMap.
-- Diseño responsive para computadoras y celulares.
+## Estado
+La primera etapa incluye interfaz de envío de reportes, consulta de reportes públicos aprobados, recepción privada de solicitudes de ayuda y endpoints de moderación protegidos. El backend requiere aprovisionar D1/R2 y configurar secretos en Cloudflare antes de aceptar envíos reales.
 
-## Desarrollo local
+Consulta `api/README.md` para configurar el servicio.
 
-```bash
-cd web
-npm install
-npm run dev
-```
-
-## Compilación
-
-```bash
-cd web
-npm run build
-```
-
-## Estado actual
-
-Esta es una primera entrega de interfaz. El mapa muestra únicamente una referencia geográfica de Piura. Todavía no están implementados el envío y almacenamiento de reportes, moderación, alertas, directorio de ayuda ni integración con fuentes oficiales.
-
-**No utilizar esta versión como sistema operativo de emergencias.** Antes de publicar reportes reales deben implementarse almacenamiento, validación, moderación, protección contra abuso, privacidad y verificación de fuentes.
+**No utilizar como sistema oficial de emergencias.** Los reportes ciudadanos deben revisarse y distinguirse claramente de las alertas oficiales. Los datos de directorios, refugios y vías deben incorporarse solo con fuentes verificadas.
