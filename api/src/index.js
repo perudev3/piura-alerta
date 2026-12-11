@@ -129,6 +129,10 @@ async function handle(request, env) {
     if (!['approved','rejected'].includes(body.status)) return json({ error: 'Estado de revisión no válido.' }, 422)
     await env.DB.prepare('UPDATE reports SET status = ?, review_note = ?, updated_at = ? WHERE id = ?')
       .bind(body.status, clean(body.review_note,500), nowSeconds(), reviewMatch[1]).run()
+    if (body.status === 'rejected') {
+      await env.DB.prepare('DELETE FROM report_images WHERE report_id = ?').bind(reviewMatch[1]).run()
+      await env.DB.prepare("UPDATE reports SET photo_keys = '[]' WHERE id = ?").bind(reviewMatch[1]).run()
+    }
     return json({ ok: true, status: body.status })
   }
   return json({ error: 'Ruta no encontrada.' }, 404)
