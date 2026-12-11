@@ -54,7 +54,7 @@ async function handle(request, env) {
     const reports = (result.results || []).map(({ photo_keys, ...item }) => {
       let paths = []
       try { paths = JSON.parse(photo_keys || '[]') } catch {}
-      return { ...item, photos: paths }
+      return { ...item, photos: paths.map(path => new URL(path, request.url).toString()) }
     })
     return json({ reports })
   }
