@@ -88,6 +88,7 @@ async function compressPhoto(file, index) {
   }
   let blob = await render('image/webp', 0.76)
   if (!blob || !blob.size) blob = await render('image/jpeg', 0.72)
+  if (!blob || !blob.size) throw new Error('El navegador no pudo procesar esta fotografía. Prueba con otra imagen.')
   if (blob.size > 600 * 1024) {
     maxDimension = 1200
     scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
