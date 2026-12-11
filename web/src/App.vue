@@ -34,6 +34,11 @@ const categories = [
   { value: 'ayuda_privada', label: 'Solicitar ayuda (privado)' }
 ]
 const publicCategories = ['inundacion', 'via_bloqueada', 'riesgo', 'servicio', 'informacion']
+const formatDate = value => {
+  if (!value) return 'Fecha no disponible'
+  const date = typeof value === 'number' || /^\d+$/.test(String(value)) ? new Date(Number(value) * 1000) : new Date(value)
+  return Number.isNaN(date.getTime()) ? 'Fecha no disponible' : date.toLocaleString('es-PE')
+}
 const visibleReports = computed(() => activeTab.value === 'todos'
   ? reports.value
   : reports.value.filter(item => item.category === activeTab.value))
@@ -181,7 +186,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
         <div class="section-heading reports-heading"><div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>Solo se muestran reportes aprobados por moderación. Verifica siempre su fecha.</p></div><span class="count-chip">{{ reports.length }} reportes publicados</span></div>
         <div class="filters"><button :class="{selected:activeTab==='todos'}" @click="activeTab='todos'">Todos</button><button v-for="item in categories.filter(x=>publicCategories.includes(x.value))" :key="item.value" :class="{selected:activeTab===item.value}" @click="activeTab=item.value">{{ item.label }}</button></div>
         <div v-if="loadingReports" class="empty-state"><h3>Cargando reportes…</h3></div>
-        <div v-else-if="visibleReports.length" class="report-list"><article v-for="item in visibleReports" :key="item.id" class="report-card"><div class="report-card-top"><span>{{ categories.find(x=>x.value===item.category)?.label || 'Información comunitaria' }}</span><span>Revisado</span></div><h3>{{ item.district || 'Piura' }} · {{ item.location_text || 'Ubicación referencial' }}</h3><p>{{ item.description }}</p><small>Hecho: {{ new Date(item.incident_at).toLocaleString('es-PE') }} · Publicado: {{ new Date(item.created_at).toLocaleString('es-PE') }}</small></article></div>
+        <div v-else-if="visibleReports.length" class="report-list"><article v-for="item in visibleReports" :key="item.id" class="report-card"><div class="report-card-top"><span>{{ categories.find(x=>x.value===item.category)?.label || 'Información comunitaria' }}</span><span>Revisado</span></div><h3>{{ item.district || 'Piura' }} · {{ item.location_text || 'Ubicación referencial' }}</h3><p>{{ item.description }}</p><div v-if="item.photos?.length" class="report-photos"><a v-for="(photo, index) in item.photos" :key="photo" :href="photo" target="_blank" rel="noreferrer"><img :src="photo" :alt="'Fotografía del reporte ' + (index + 1)" loading="lazy" /></a></div><small>Hecho: {{ formatDate(item.incident_at) }} · Publicado: {{ formatDate(item.created_at) }}</small></article></div>
         <div v-else class="empty-state"><div class="empty-symbol">◎</div><h3>Aún no hay reportes publicados</h3><p>{{ API ? 'Cuando un reporte sea revisado y aprobado, aparecerá aquí.' : 'El formulario se activará cuando se conecte el servicio de recepción. Por ahora no se guardan envíos.' }}</p></div>
       </div></section>
       <section class="help-section" id="ayuda"><div class="container help-grid"><div><div class="eyebrow light">INFORMACIÓN ÚTIL</div><h2>Prepárate y mantente informado.</h2><p>Consulta los comunicados y recomendaciones de las autoridades competentes. Los directorios de salud, bomberos, refugios y vías se incorporarán con datos verificados.</p></div><a class="official-link" href="https://www.gob.pe/indeci" target="_blank" rel="noreferrer"><span>INDECI · GOB.PE</span><strong>Consultar información oficial <b>↗</b></strong></a></div></section>
