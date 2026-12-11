@@ -12,6 +12,9 @@ const message = ref('')
 const error = ref('')
 const activeTab = ref('todos')
 const mapMarkers = []
+const osmFacilityCount = ref(0)
+const osmFacilityStatus = ref('Cargando puntos de referencia…')
+let osmFacilityLayer
 const officialAlerts = ref([])
 const roadStatuses = ref([])
 const directoryItems = ref([])
@@ -102,6 +105,57 @@ function updateMarkers() {
       mapMarkers.push(marker)
     }
   })
+}
+async function loadOSMFacilities() {
+  if (!map || !osmFacilityLayer) return
+  osmFacilityStatus.value = 'Consultando servicios y equipamientos cartográficos…'
+  const bbox = '-5.235,-80.690,-5.145,-80.570'
+  const query = `[out:json][timeout:20];(node["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox});way["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox});relation["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox}););out center tags;`
+  const endpoints = ['https://overpass-api.de/api/interpreter?data=', 'https://overpass.kumi.systems/api/interpreter?data=']
+  let data
+  for (const endpoint of endpoints) {
+    try {
+      const response = await fetch(endpoint + encodeURIComponent(query))
+      if (!response.ok) throw new Error('Servicio cartográfico no disponible')
+      data = await response.json()
+      break
+    } catch (e) { console.warn('Overpass endpoint unavailable', e) }
+  }
+  if (!data?.elements) {
+    osmFacilityStatus.value = 'No se pudieron cargar los puntos cartográficos. El mapa base sigue disponible.'
+    return
+  }
+  osmFacilityLayer.clearLayers()
+  const types = {
+    hospital: { label: 'Hospital', color: '#b83232' },
+    clinic: { label: 'Centro de salud / clínica', color: '#16856b' },
+    doctors: { label: 'Consultorio médico', color: '#16856b' },
+    fire_station: { label: 'Compañía de bomberos', color: '#d56b24' },
+    police: { label: 'Comisaría / policía', color: '#2867a5' },
+    shelter: { label: 'Refugio registrado en OSM', color: '#7651a8' }
+  }
+  let count = 0
+  for (const item of data.elements) {
+    const lat = item.lat ?? item.center?.lat
+    const lon = item.lon ?? item.center?.lon
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue
+    const tags = item.tags || {}
+    const type = types[tags.amenity]
+    if (!type) continue
+    const name = tags.name || type.label
+    const address = [tags['addr:street'], tags['addr:housenumber'], tags['addr:suburb']].filter(Boolean).join(' ')
+    const osmUrl = 'https://www.openstreetmap.org/' + item.type + '/' + item.id
+    const popup = '<strong>' + escapeHtml(name) + '</strong><br>' + escapeHtml(type.label) +
+      (address ? '<br>' + escapeHtml(address) : '') +
+      '<br><small>Dato cartográfico comunitario · OpenStreetMap</small><br><a href="' + osmUrl + '" target="_blank" rel="noreferrer">Ver ficha en OpenStreetMap</a>'
+    L.circleMarker([lat, lon], { radius: 7, color: type.color, fillColor: type.color, fillOpacity: .85, weight: 2 })
+      .bindPopup(popup).addTo(osmFacilityLayer)
+    count++
+  }
+  osmFacilityCount.value = count
+  osmFacilityStatus.value = count
+    ? count + ' puntos cartográficos cargados. Confirma dirección y disponibilidad antes de acudir.'
+    : 'OpenStreetMap no devolvió puntos de este tipo en el área consultada.'
 }
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))
@@ -252,7 +306,10 @@ async function submitReport() {
 onMounted(() => {
   map = L.map(mapElement.value, { scrollWheelZoom: false }).setView([-5.1945, -80.6328], 12)
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map)
-  L.marker([-5.1945, -80.6328]).addTo(map).bindPopup('Centro de Piura · referencia')
+  L.marker([-5.1945, -80.6328]).addTo(map).bindPopup('Centro de Piura · referencia cartográfica')
+  osmFacilityLayer = L.layerGroup().addTo(map)
+  L.control.layers(null, { 'Servicios y equipamientos (OpenStreetMap)': osmFacilityLayer }, { collapsed: false }).addTo(map)
+  loadOSMFacilities()
   loadReports()
   loadPublicData()
   if (adminToken.value) loadAdmin()
@@ -301,8 +358,8 @@ onBeforeUnmount(() => { if (map) map.remove() })
         </form>
       </div></section>
       <section class="section map-section" id="mapa"><div class="container">
-        <div class="section-heading"><div><div class="eyebrow">UBICACIÓN</div><h2>Piura en el mapa</h2><p>Los marcadores corresponden únicamente a reportes ciudadanos aprobados.</p></div><span class="map-label"><span class="map-dot"></span> OpenStreetMap</span></div>
-        <div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa de reportes de Piura"></div><div class="map-caption">Piura · Mapa de referencia</div></div>
+        <div class="section-heading"><div><div class="eyebrow">UBICACIÓN</div><h2>Piura en el mapa</h2><p>Visualiza reportes revisados, estados viales y servicios cercanos registrados en OpenStreetMap.</p><small class="map-data-status">{{ osmFacilityStatus }}</small></div><span class="map-label"><span class="map-dot"></span> OpenStreetMap</span></div>
+        <div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa de reportes, vías y servicios de Piura"></div><div class="map-caption">Piura · {{ osmFacilityCount }} puntos de servicios/equipamientos de OpenStreetMap · {{ reports.length }} reportes ciudadanos aprobados · {{ roadStatuses.length }} estados viales · {{ directoryItems.length }} puntos del directorio</div></div><p class="map-disclaimer">Los servicios de OpenStreetMap son referencias cartográficas comunitarias, no una confirmación oficial de funcionamiento. Las alertas y vías solo aparecen cuando cuentan con ubicación geográfica registrada. Comprueba siempre la información antes de desplazarte.</p>
       </div></section>
       <section class="section reports-section" id="reportes"><div class="container">
         <div class="section-heading reports-heading"><div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>Solo se muestran reportes aprobados por moderación. Verifica siempre su fecha.</p></div><span class="count-chip">{{ reports.length }} reportes publicados</span></div>
