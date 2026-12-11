@@ -120,3 +120,22 @@
 .photo-lightbox p{margin:0;color:#fff;text-align:center;font-size:13px}
 .photo-lightbox-close{position:absolute;top:12px;right:16px;width:44px;height:44px;border:0;border-radius:50%;background:#fff;color:#172b36;font-size:32px;line-height:1;cursor:pointer}
 @media(max-width:600px){.report-photo-button{width:100%;height:230px}.photo-lightbox{padding:60px 10px 20px}.photo-lightbox-image{max-width:100%;max-height:calc(100vh - 115px)}}
+
+
+/* Mapa ciudadano: selector de capas compacto y desplegable */
+.map-frame .leaflet-top.leaflet-right{top:12px;right:12px}
+.map-frame .leaflet-control-layers{border:1px solid rgba(19,48,66,.16);border-radius:10px;background:rgba(255,255,255,.97);box-shadow:0 3px 14px rgba(16,42,67,.20);color:#203b4c;font:600 12px 'DM Sans',sans-serif}
+.map-frame .leaflet-control-layers-toggle{width:44px;height:44px;background-size:22px 22px}
+.map-frame .leaflet-control-layers-expanded{padding:12px 14px;min-width:230px;max-width:min(270px,calc(100vw - 64px))}
+.map-frame .leaflet-control-layers-list{margin:0}
+.map-frame .leaflet-control-layers-overlays label{display:flex;align-items:flex-start;gap:9px;padding:7px 2px;line-height:1.4;cursor:pointer}
+.map-frame .leaflet-control-layers-overlays label+label{border-top:1px solid #edf1f3}
+.map-frame .leaflet-control-layers-selector{flex:0 0 auto;margin:2px 0 0;accent-color:#159a78;width:16px;height:16px}
+.map-frame .leaflet-control-layers-separator{border-top:1px solid #e5ecef;margin:8px 0}
+.map-frame .leaflet-control-layers-toggle:focus-visible{outline:3px solid #159a78;outline-offset:2px}
+@media(max-width:600px){
+ .map-frame .leaflet-top.leaflet-right{top:9px;right:9px}
+ .map-frame .leaflet-control-layers-toggle{width:46px;height:46px}
+ .map-frame .leaflet-control-layers-expanded{min-width:215px;padding:10px 12px;font-size:12px}
+ .map-caption{max-width:calc(100% - 24px);font-size:9px;line-height:1.4}
+}
