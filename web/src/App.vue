@@ -7,6 +7,7 @@ const mapElement = ref(null)
 const reports = ref([])
 const loadingReports = ref(false)
 const submitting = ref(false)
+const compressingPhotos = ref(false)
 const message = ref('')
 const error = ref('')
 const activeTab = ref('todos')
@@ -73,8 +74,53 @@ function updateMarkers() {
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))
 }
-function onFiles(event) {
-  form.value.files = Array.from(event.target.files || []).slice(0, 3)
+async function compressPhoto(file, index) {
+  const bitmap = await createImageBitmap(file)
+  let maxDimension = 1600
+  let scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+  const render = async (type, quality) => {
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return new Promise(resolve => canvas.toBlob(resolve, type, quality))
+  }
+  let blob = await render('image/webp', 0.76)
+  if (!blob || !blob.size) blob = await render('image/jpeg', 0.72)
+  if (blob.size > 600 * 1024) {
+    maxDimension = 1200
+    scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height))
+    blob = await render(blob.type || 'image/jpeg', 0.58)
+  }
+  bitmap.close?.()
+  if (!blob || blob.size > 600 * 1024) throw new Error('Una de las imágenes no pudo comprimirse por debajo de 600 KB. Elige otra fotografía.')
+  const extension = blob.type === 'image/webp' ? 'webp' : 'jpg'
+  return new File([blob], 'piura-alerta-' + Date.now() + '-' + index + '.' + extension, { type: blob.type, lastModified: Date.now() })
+}
+async function onFiles(event) {
+  error.value = ''
+  const selected = Array.from(event.target.files || []).slice(0, 3)
+  if (selected.length > 3) {
+    error.value = 'Puedes adjuntar como máximo 3 fotografías.'
+    event.target.value = ''
+    return
+  }
+  if (!selected.length) {
+    form.value.files = []
+    return
+  }
+  compressingPhotos.value = true
+  try {
+    form.value.files = await Promise.all(selected.map((file, index) => compressPhoto(file, index + 1)))
+    message.value = 'Fotografías optimizadas para ahorrar espacio.'
+  } catch (e) {
+    form.value.files = []
+    error.value = e.message || 'No se pudieron procesar las fotografías.'
+    event.target.value = ''
+  } finally {
+    compressingPhotos.value = false
+  }
 }
 function useLocation() {
   error.value = ''
@@ -105,8 +151,12 @@ async function submitReport() {
     error.value = 'Indica el distrito o una referencia de ubicación.'
     return
   }
-  if (form.value.files.length > 3 || form.value.files.some(file => file.size > 5 * 1024 * 1024)) {
-    error.value = 'Puedes adjuntar hasta 3 fotos de máximo 5 MB cada una.'
+  if (compressingPhotos.value) {
+    error.value = 'Espera a que termine la optimización de las fotografías.'
+    return
+  }
+  if (form.value.files.length > 3 || form.value.files.some(file => file.size > 600 * 1024)) {
+    error.value = 'Puedes adjuntar hasta 3 fotografías optimizadas de máximo 600 KB cada una.'
     return
   }
   const body = new FormData()
@@ -171,10 +221,11 @@ onBeforeUnmount(() => { if (map) map.remove() })
           <label>Ubicación o referencia *</label><input v-model.trim="form.location_text" maxlength="180" placeholder="Calle, urbanización, referencia o sector" required />
           <div class="location-actions"><button type="button" class="location-button" @click="useLocation">◎ Usar mi ubicación actual</button><span v-if="form.latitude && form.longitude">Ubicación agregada ✓</span></div>
           <label>Describe lo ocurrido * <small>(mínimo 20 caracteres)</small></label><textarea v-model.trim="form.description" minlength="20" maxlength="1500" rows="4" placeholder="Indica qué sucede, desde cuándo y qué tan extensa es la situación..." required></textarea>
-          <label>Fotografías <small>(opcional, máximo 3; 5 MB cada una)</small></label><input id="report-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple @change="onFiles" />
+          <label>Fotografías <small>(opcional, máximo 3; se comprimen automáticamente)</small></label><input id="report-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple @change="onFiles" />
+          <p v-if="form.files.length" class="form-foot">{{ form.files.length }} fotografía(s) optimizada(s), listas para enviar.</p>
           <div v-if="form.category === 'ayuda_privada'" class="private-fields"><strong>Solicitud privada de ayuda</strong><p>Estos datos solo estarán disponibles para personal autorizado. No se mostrarán públicamente.</p><label>Nombre de contacto</label><input v-model.trim="form.contact_name" maxlength="100" placeholder="Tu nombre (opcional)" /><label>Teléfono de contacto</label><input v-model.trim="form.contact_phone" maxlength="30" inputmode="tel" placeholder="Número para que puedan contactarte" /></div>
           <p v-if="error" class="form-feedback error" role="alert">{{ error }}</p><p v-if="message" class="form-feedback success" role="status">{{ message }}</p>
-          <button class="submit-button" type="submit" :disabled="submitting">{{ submitting ? 'Enviando…' : 'Enviar para revisión' }} <span>→</span></button>
+          <button class="submit-button" type="submit" :disabled="submitting || compressingPhotos">{{ compressingPhotos ? 'Optimizando fotos…' : submitting ? 'Enviando…' : 'Enviar para revisión' }} <span>→</span></button>
           <p class="form-foot">Al enviar, confirmas que compartes esta información de buena fe. No publiques rumores ni datos privados de terceros.</p>
         </form>
       </div></section>
