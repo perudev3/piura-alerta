@@ -1,156 +1,68 @@
 const corsHeaders = (origin, env) => ({
-  'Access-Control-Allow-Origin': origin === env.ALLOWED_ORIGIN ? origin : env.ALLOWED_ORIGIN,
+  'Access-Control-Allow-Origin': env.ALLOWED_ORIGIN,
   'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type,Authorization',
   'Access-Control-Max-Age': '86400',
   'Vary': 'Origin'
-})
-const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
-  status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers }
-})
-const allowedCategories = new Set(['inundacion','via_bloqueada','riesgo','servicio','informacion','ayuda_privada'])
-const publicCategories = new Set(['inundacion','via_bloqueada','riesgo','servicio','informacion'])
-const clean = (value, max) => String(value || '').trim().slice(0, max)
-async function hash(value) {
-  const bytes = new TextEncoder().encode(value)
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  return [...new Uint8Array(digest)].map(x => x.toString(16).padStart(2,'0')).join('')
-}
-function validCoordinate(value, min, max) {
-  if (value === '' || value == null) return null
-  const number = Number(value)
-  return Number.isFinite(number) && number >= min && number <= max ? number : NaN
-}
-function isAdmin(request, env) {
-  const token = request.headers.get('Authorization') || ''
-  return Boolean(env.ADMIN_TOKEN && token === 'Bearer ' + env.ADMIN_TOKEN)
-}
-function safeImageName(value) {
-  return clean(value, 100).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'foto'
-}
-async function storePhotos(files, env, reportId, now) {
-  const paths = []
-  for (const file of files) {
-    if (!file || !file.size) continue
-    if (file.size > 600 * 1024) throw new Error('Cada fotografía debe pesar como máximo 600 KB después de la compresión.')
-    if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Solo se permiten imágenes JPG, PNG o WEBP.')
-    const id = crypto.randomUUID()
-    const publicPath = '/api/images/' + id
-    const bytes = new Uint8Array(await file.arrayBuffer())
-    await env.DB.prepare(`INSERT INTO report_images
-      (id, report_id, original_name, mime_type, public_path, byte_size, image_data, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .bind(id, reportId, safeImageName(file.name), file.type, publicPath, bytes.byteLength, bytes, now).run()
-    paths.push(publicPath)
+});
+const json = (data,status=200,headers={}) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8',...headers}});
+const allowedCategories = new Set(['inundacion','via_bloqueada','riesgo','servicio','informacion','ayuda_privada']);
+const clean = (v,n) => String(v ?? '').trim().slice(0,n);
+const now = () => Math.floor(Date.now()/1000);
+async function hash(v){const b=new TextEncoder().encode(v);const d=await crypto.subtle.digest('SHA-256',b);return [...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,'0')).join('');}
+function admin(req,env){return Boolean(env.ADMIN_TOKEN && req.headers.get('Authorization')==='Bearer '+env.ADMIN_TOKEN);}
+function coord(v,min,max){if(v===''||v==null)return null;const n=Number(v);return Number.isFinite(n)&&n>=min&&n<=max?n:NaN;}
+function nameSafe(v){return clean(v,100).replace(/[^a-zA-Z0-9._-]/g,'_')||'foto';}
+async function savePhotos(files,env,reportId,t){const paths=[];for(const f of files){if(!f?.size)continue;if(f.size>614400||!['image/jpeg','image/png','image/webp'].includes(f.type))throw new Error('Fotografía no válida: máximo 600 KB y formato JPG, PNG o WEBP.');const id=crypto.randomUUID(),path='/api/images/'+id,bytes=new Uint8Array(await f.arrayBuffer());await env.DB.prepare('INSERT INTO report_images (id,report_id,original_name,mime_type,public_path,byte_size,image_data,created_at) VALUES (?,?,?,?,?,?,?,?)').bind(id,reportId,nameSafe(f.name),f.type,path,bytes.byteLength,bytes,t).run();paths.push(path);}return paths;}
+async function audit(env,action,type,id,details=''){await env.DB.prepare('INSERT INTO admin_audit_log (admin_label,action,entity_type,entity_id,details,created_at) VALUES (?,?,?,?,?,?)').bind('administrador',action,type,id,clean(details,1000),now()).run();}
+async function handle(req,env){
+ const u=new URL(req.url),p=u.pathname,m=req.method;
+ if(m==='OPTIONS')return new Response(null,{status:204});
+ if(p==='/api/health'&&m==='GET')return json({ok:true,service:'piura-alerta-api',database:'connected'});
+ if(p==='/api/reports'&&m==='GET'){
+  const r=await env.DB.prepare("SELECT id,category,description,district,location_text,latitude,longitude,incident_at,created_at,confirmations_count,photo_keys FROM reports WHERE status='approved' AND is_private=0 ORDER BY created_at DESC LIMIT 100").all();
+  return json({reports:(r.results||[]).map(({photo_keys,...x})=>{let paths=[];try{paths=JSON.parse(photo_keys||'[]')}catch{}return {...x,photos:paths.map(x=>new URL(x,req.url).toString())};})});
+ }
+ if(p==='/api/official-alerts'&&m==='GET'){const r=await env.DB.prepare("SELECT id,title,message,authority,source_url,severity,district,area_text,starts_at,ends_at,created_at FROM official_alerts WHERE status='published' AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY starts_at DESC LIMIT 50").bind(now(),now()).all();return json({alerts:r.results||[]});}
+ if(p==='/api/directory'&&m==='GET'){const r=await env.DB.prepare('SELECT id,name,category,address,district,phone,latitude,longitude,source_name,source_url,verified_at FROM emergency_directory WHERE is_active=1 ORDER BY category,name LIMIT 200').all();return json({items:r.results||[]});}
+ if(p==='/api/road-status'&&m==='GET'){const r=await env.DB.prepare("SELECT id,title,description,district,location_text,latitude,longitude,status,source_type,source_name,source_url,observed_at,expires_at FROM road_status WHERE review_status='approved' AND (expires_at IS NULL OR expires_at>?) ORDER BY observed_at DESC LIMIT 100").bind(now()).all();return json({items:r.results||[]});}
+ const img=p.match(/^\/api\/images\/([a-f0-9-]+)$/i);
+ if(img&&m==='GET'){const x=await env.DB.prepare("SELECT i.image_data,i.mime_type FROM report_images i JOIN reports r ON r.id=i.report_id WHERE i.id=? AND r.status='approved' AND r.is_private=0").bind(img[1]).first();if(!x)return json({error:'Fotografía no disponible.'},404);return new Response(x.image_data,{headers:{'Content-Type':x.mime_type,'Cache-Control':'public,max-age=86400','X-Content-Type-Options':'nosniff'}});}
+ const confirm=p.match(/^\/api\/reports\/([a-f0-9-]+)\/confirm$/i);
+ if(confirm&&m==='POST'){const body=await req.json().catch(()=>({}));if(!['continua','resuelto','incorrecto'].includes(body.confirmation))return json({error:'Confirmación no válida.'},422);const ip=req.headers.get('CF-Connecting-IP')||'unknown',voter=await hash(ip+(env.RATE_SALT||'piura-alerta'));try{await env.DB.prepare('INSERT INTO report_confirmations (id,report_id,confirmation,voter_hash,created_at) SELECT ?,id,?,?,? FROM reports WHERE id=? AND status=\'approved\' AND is_private=0').bind(crypto.randomUUID(),body.confirmation,voter,now(),confirm[1]).run();}catch{return json({error:'Ya registraste una confirmación para este reporte.'},409);}await env.DB.prepare('UPDATE reports SET confirmations_count=(SELECT COUNT(*) FROM report_confirmations WHERE report_id=?) WHERE id=?').bind(confirm[1],confirm[1]).run();return json({ok:true});}
+ if(p==='/api/reports'&&m==='POST'){
+  const ip=req.headers.get('CF-Connecting-IP')||'unknown',ih=await hash(ip+(env.RATE_SALT||'piura-alerta')),t=now();await env.DB.prepare('DELETE FROM rate_limits WHERE created_at<?').bind(t-3600).run();const c=await env.DB.prepare('SELECT COUNT(*) total FROM rate_limits WHERE ip_hash=? AND created_at>=?').bind(ih,t-3600).first();if((c?.total||0)>=5)return json({error:'Límite de envíos alcanzado. Intenta más tarde.'},429);
+  const f=await req.formData(),category=clean(f.get('category'),40),description=clean(f.get('description'),1500),district=clean(f.get('district'),80),location=clean(f.get('location_text'),180),incident=clean(f.get('incident_at'),40),lat=coord(f.get('latitude'),-5.8,-4.5),lng=coord(f.get('longitude'),-81.5,-79.5);
+  if(!allowedCategories.has(category))return json({error:'Categoría no válida.'},422);if(description.length<20)return json({error:'Describe lo ocurrido con al menos 20 caracteres.'},422);if(!district&&!location)return json({error:'Indica distrito o referencia.'},422);if((lat===null)!==(lng===null)||Number.isNaN(lat)||Number.isNaN(lng))return json({error:'Coordenadas no válidas para la zona de Piura.'},422);if(!incident||Number.isNaN(Date.parse(incident))||Date.parse(incident)>Date.now()+60000)return json({error:'Fecha del hecho no válida.'},422);
+  const priv=category==='ayuda_privada'?1:0,id=crypto.randomUUID(),photos=[...f.getAll('photos')].filter(x=>x?.size);if(photos.length>3)return json({error:'Máximo 3 fotografías.'},422);if(photos.some(x=>x.size>614400||!['image/jpeg','image/png','image/webp'].includes(x.type)))return json({error:'Cada foto debe ser JPG, PNG o WEBP y pesar máximo 600 KB.'},422);
+  await env.DB.prepare("INSERT INTO reports (id,category,description,district,location_text,latitude,longitude,incident_at,contact_name,contact_phone,photo_keys,status,is_private,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,'[]','pending',?,?,?)").bind(id,category,description,district,location||district,lat,lng,new Date(incident).toISOString(),clean(f.get('contact_name'),100),clean(f.get('contact_phone'),30),priv,t,t).run();
+  try{const paths=await savePhotos(photos,env,id,t);await env.DB.prepare('UPDATE reports SET photo_keys=? WHERE id=?').bind(JSON.stringify(paths),id).run();if(priv){await env.DB.prepare('INSERT INTO help_requests (id,report_id,contact_name,contact_phone,precise_location,assistance_type,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)').bind(crypto.randomUUID(),id,clean(f.get('contact_name'),100),clean(f.get('contact_phone'),30),location,description,t,t).run();}}catch(e){await env.DB.prepare('DELETE FROM reports WHERE id=?').bind(id).run();throw e;}
+  await env.DB.prepare('INSERT INTO rate_limits (ip_hash,created_at) VALUES (?,?)').bind(ih,t).run();return json({ok:true,id,status:'pending',message:priv?'Tu solicitud privada fue recibida. El equipo autorizado podrá revisarla.':'Tu reporte quedó pendiente de revisión y no será público hasta su aprobación.'},201);
+ }
+ if(p.startsWith('/api/admin/')){
+  if(!admin(req,env))return json({error:'No autorizado. Inicia sesión como administrador.'},401);
+  if(p==='/api/admin/session'&&m==='GET')return json({ok:true,authenticated:true});
+  if(p==='/api/admin/summary'&&m==='GET'){
+   const q=async sql=>(await env.DB.prepare(sql).first())?.n||0;
+   return json({pending:await q("SELECT COUNT(*) n FROM reports WHERE status='pending'"),published:await q("SELECT COUNT(*) n FROM reports WHERE status='approved' AND is_private=0"),help:await q("SELECT COUNT(*) n FROM help_requests WHERE assigned_status IN ('pending','contacted','in_progress')"),alerts:await q("SELECT COUNT(*) n FROM official_alerts WHERE status='published'"),roads:await q("SELECT COUNT(*) n FROM road_status WHERE review_status='approved' AND (expires_at IS NULL OR expires_at>"+now()+")")});
   }
-  return paths
+  if(p==='/api/admin/reports'&&m==='GET'){const s=['pending','approved','rejected'].includes(u.searchParams.get('status'))?u.searchParams.get('status'):'pending';const r=await env.DB.prepare('SELECT * FROM reports WHERE status=? ORDER BY created_at ASC LIMIT 200').bind(s).all();return json({reports:r.results||[]});}
+  const rv=p.match(/^\/api\/admin\/reports\/([a-f0-9-]+)$/i);
+  if(rv&&m==='PATCH'){const b=await req.json().catch(()=>({}));if(!['approved','rejected'].includes(b.status))return json({error:'Estado inválido.'},422);const old=await env.DB.prepare('SELECT id,is_private FROM reports WHERE id=?').bind(rv[1]).first();if(!old)return json({error:'Reporte no encontrado.'},404);await env.DB.prepare('UPDATE reports SET status=?,review_note=?,updated_at=? WHERE id=?').bind(b.status,clean(b.review_note,500),now(),rv[1]).run();if(b.status==='rejected'){await env.DB.prepare('DELETE FROM report_images WHERE report_id=?').bind(rv[1]).run();await env.DB.prepare("UPDATE reports SET photo_keys='[]' WHERE id=?").bind(rv[1]).run();}await audit(env,b.status==='approved'?'approve_report':'reject_report','report',rv[1]);return json({ok:true});}
+  if(p==='/api/admin/help-requests'&&m==='GET'){const r=await env.DB.prepare('SELECT h.*,r.description,r.district,r.location_text,r.incident_at FROM help_requests h JOIN reports r ON r.id=h.report_id ORDER BY h.created_at DESC LIMIT 200').all();return json({requests:r.results||[]});}
+  const hr=p.match(/^\/api\/admin\/help-requests\/([a-f0-9-]+)$/i);
+  if(hr&&m==='PATCH'){const b=await req.json().catch(()=>({}));if(!['pending','contacted','in_progress','resolved','closed'].includes(b.status))return json({error:'Estado de solicitud inválido.'},422);await env.DB.prepare('UPDATE help_requests SET assigned_status=?,internal_notes=?,updated_at=? WHERE id=?').bind(b.status,clean(b.internal_notes,1000),now(),hr[1]).run();await audit(env,'update_help_request','help_request',hr[1],b.status);return json({ok:true});}
+  if(p==='/api/admin/alerts'&&m==='GET'){const r=await env.DB.prepare('SELECT * FROM official_alerts ORDER BY created_at DESC LIMIT 200').all();return json({alerts:r.results||[]});}
+  if(p==='/api/admin/alerts'&&m==='POST'){const b=await req.json().catch(()=>({}));if(!clean(b.title,140)||!clean(b.message,2000)||!clean(b.authority,100)||!/^https:\/\//i.test(clean(b.source_url,500))||!['informativa','moderada','alta','extrema'].includes(b.severity))return json({error:'Completa título, mensaje, autoridad, URL HTTPS y severidad.'},422);const id=crypto.randomUUID(),t=now(),starts=Number(b.starts_at)||t,ends=Number(b.ends_at)||null,status=b.status==='published'?'published':'draft';await env.DB.prepare('INSERT INTO official_alerts (id,title,message,authority,source_url,severity,district,area_text,starts_at,ends_at,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,clean(b.title,140),clean(b.message,2000),clean(b.authority,100),clean(b.source_url,500),b.severity,clean(b.district,80),clean(b.area_text,180),starts,ends,status,t,t).run();await audit(env,'create_alert','official_alert',id,status);return json({ok:true,id},201);}
+  const al=p.match(/^\/api\/admin\/alerts\/([a-f0-9-]+)$/i);if(al&&m==='PATCH'){const b=await req.json().catch(()=>({}));if(!['draft','published','expired'].includes(b.status))return json({error:'Estado inválido.'},422);await env.DB.prepare('UPDATE official_alerts SET status=?,updated_at=? WHERE id=?').bind(b.status,now(),al[1]).run();await audit(env,'update_alert','official_alert',al[1],b.status);return json({ok:true});}
+  if(p==='/api/admin/directory'&&m==='GET'){const r=await env.DB.prepare('SELECT * FROM emergency_directory ORDER BY is_active DESC,name LIMIT 300').all();return json({items:r.results||[]});}
+  if(p==='/api/admin/directory'&&m==='POST'){const b=await req.json().catch(()=>({}));if(!clean(b.name,140)||!clean(b.address,220)||!clean(b.source_name,140)||!/^https:\/\//i.test(clean(b.source_url,500))||!['hospital','health_center','firefighters','police','shelter','support_point','other'].includes(b.category))return json({error:'Nombre, categoría, dirección y fuente verificable HTTPS son obligatorios.'},422);const id=crypto.randomUUID(),t=now(),lat=coord(b.latitude,-5.8,-4.5),lng=coord(b.longitude,-81.5,-79.5);if(Number.isNaN(lat)||Number.isNaN(lng))return json({error:'Coordenadas inválidas.'},422);await env.DB.prepare('INSERT INTO emergency_directory (id,name,category,address,district,phone,latitude,longitude,source_name,source_url,verified_at,is_active,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?)').bind(id,clean(b.name,140),b.category,clean(b.address,220),clean(b.district,80),clean(b.phone,40),lat,lng,clean(b.source_name,140),clean(b.source_url,500),t,t,t).run();await audit(env,'create_directory_item','directory',id);return json({ok:true,id},201);}
+  const di=p.match(/^\/api\/admin\/directory\/([a-f0-9-]+)$/i);if(di&&m==='PATCH'){const b=await req.json().catch(()=>({}));await env.DB.prepare('UPDATE emergency_directory SET is_active=?,updated_at=? WHERE id=?').bind(b.is_active?1:0,now(),di[1]).run();await audit(env,'toggle_directory_item','directory',di[1],String(!!b.is_active));return json({ok:true});}
+  if(p==='/api/admin/roads'&&m==='GET'){const r=await env.DB.prepare('SELECT * FROM road_status ORDER BY created_at DESC LIMIT 300').all();return json({items:r.results||[]});}
+  if(p==='/api/admin/roads'&&m==='POST'){const b=await req.json().catch(()=>({}));if(!clean(b.title,140)||!clean(b.description,1000)||!clean(b.location_text,180)||!['blocked','affected','passable','unknown'].includes(b.status)||!clean(b.source_name,140))return json({error:'Completa título, descripción, ubicación, estado y fuente.'},422);const id=crypto.randomUUID(),t=now(),lat=coord(b.latitude,-5.8,-4.5),lng=coord(b.longitude,-81.5,-79.5);if(Number.isNaN(lat)||Number.isNaN(lng))return json({error:'Coordenadas inválidas.'},422);await env.DB.prepare('INSERT INTO road_status (id,title,description,district,location_text,latitude,longitude,status,source_type,source_name,source_url,observed_at,expires_at,review_status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,? ,\'approved\',?,?)').bind(id,clean(b.title,140),clean(b.description,1000),clean(b.district,80),clean(b.location_text,180),lat,lng,b.status,'admin',clean(b.source_name,140),clean(b.source_url,500),Number(b.observed_at)||t,Number(b.expires_at)||null,t,t).run();await audit(env,'create_road_status','road_status',id);return json({ok:true,id},201);}
+  const ro=p.match(/^\/api\/admin\/roads\/([a-f0-9-]+)$/i);if(ro&&m==='PATCH'){const b=await req.json().catch(()=>({}));if(!['blocked','affected','passable','unknown'].includes(b.status))return json({error:'Estado vial inválido.'},422);await env.DB.prepare('UPDATE road_status SET status=?,updated_at=? WHERE id=?').bind(b.status,now(),ro[1]).run();await audit(env,'update_road_status','road_status',ro[1],b.status);return json({ok:true});}
+  if(p==='/api/admin/audit'&&m==='GET'){const r=await env.DB.prepare('SELECT * FROM admin_audit_log ORDER BY created_at DESC LIMIT 100').all();return json({items:r.results||[]});}
+ }
+ return json({error:'Ruta no encontrada.'},404);
 }
-async function handle(request, env) {
-  const url = new URL(request.url)
-  if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
-  if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true, service: 'piura-alerta-api' })
-  if (url.pathname === '/api/reports' && request.method === 'GET') {
-    const result = await env.DB.prepare("SELECT id, category, description, district, location_text, latitude, longitude, incident_at, created_at, photo_keys FROM reports WHERE status = 'approved' AND is_private = 0 ORDER BY created_at DESC LIMIT 100").all()
-    const reports = (result.results || []).map(({ photo_keys, ...item }) => {
-      let paths = []
-      try { paths = JSON.parse(photo_keys || '[]') } catch {}
-      return { ...item, photos: paths.map(path => new URL(path, request.url).toString()) }
-    })
-    return json({ reports })
-  }
-  const imageMatch = url.pathname.match(/^\/api\/images\/([a-f0-9-]+)$/i)
-  if (imageMatch && request.method === 'GET') {
-    const image = await env.DB.prepare(`SELECT i.image_data, i.mime_type
-      FROM report_images i
-      INNER JOIN reports r ON r.id = i.report_id
-      WHERE i.id = ? AND r.status = 'approved' AND r.is_private = 0`)
-      .bind(imageMatch[1]).first()
-    if (!image) return json({ error: 'Fotografía no disponible.' }, 404)
-    return new Response(image.image_data, { headers: {
-      'Content-Type': image.mime_type,
-      'Content-Length': String(image.image_data.byteLength),
-      'Cache-Control': 'public, max-age=86400',
-      'X-Content-Type-Options': 'nosniff'
-    }})
-  }
-  if (url.pathname === '/api/reports' && request.method === 'POST') {
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
-    const ipHash = await hash(ip + (env.RATE_SALT || 'piura-alerta'))
-    const now = Math.floor(Date.now() / 1000)
-    const cutoff = now - 3600
-    await env.DB.prepare('DELETE FROM rate_limits WHERE created_at < ?').bind(cutoff).run()
-    const count = await env.DB.prepare('SELECT COUNT(*) AS total FROM rate_limits WHERE ip_hash = ? AND created_at >= ?').bind(ipHash, cutoff).first()
-    if ((count?.total || 0) >= 5) return json({ error: 'Has alcanzado el límite temporal de envíos. Intenta nuevamente más tarde.' }, 429)
-    const form = await request.formData()
-    const category = clean(form.get('category'), 40)
-    const description = clean(form.get('description'), 1500)
-    const district = clean(form.get('district'), 80)
-    const location = clean(form.get('location_text'), 180)
-    const incidentAt = clean(form.get('incident_at'), 40)
-    const latitude = validCoordinate(form.get('latitude'), -5.8, -4.5)
-    const longitude = validCoordinate(form.get('longitude'), -81.5, -79.5)
-    if (!allowedCategories.has(category)) return json({ error: 'Selecciona una categoría válida.' }, 422)
-    if (description.length < 20) return json({ error: 'La descripción debe tener al menos 20 caracteres.' }, 422)
-    if (!district && !location) return json({ error: 'Indica el distrito o una referencia de ubicación.' }, 422)
-    if ((latitude === null) !== (longitude === null)) return json({ error: 'Debes enviar ambas coordenadas o ninguna.' }, 422)
-    if (Number.isNaN(latitude) || Number.isNaN(longitude)) return json({ error: 'Las coordenadas no corresponden a una ubicación válida de la zona de Piura.' }, 422)
-    if (!incidentAt || Number.isNaN(Date.parse(incidentAt)) || Date.parse(incidentAt) > Date.now() + 60000) return json({ error: 'Indica una fecha y hora válida del hecho.' }, 422)
-    const isPrivate = category === 'ayuda_privada' ? 1 : 0
-    const id = crypto.randomUUID()
-    const photos = [...form.getAll('photos')].filter(file => file && file.size > 0)
-    if (photos.length > 3) return json({ error: 'Puedes adjuntar como máximo 3 fotografías.' }, 422)
-    if (photos.some(file => file.size > 600 * 1024)) return json({ error: 'Cada fotografía debe pesar como máximo 600 KB. Comprímela e inténtalo nuevamente.' }, 422)
-    if (photos.some(file => !['image/jpeg','image/png','image/webp'].includes(file.type))) return json({ error: 'Solo se permiten imágenes JPG, PNG o WEBP.' }, 422)
-    await env.DB.prepare(`INSERT INTO reports (id, category, description, district, location_text, latitude, longitude, incident_at, contact_name, contact_phone, photo_keys, status, is_private, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'pending', ?, ?, ?)`)
-      .bind(id, category, description, district, location || district, latitude, longitude, new Date(incidentAt).toISOString(), clean(form.get('contact_name'),100), clean(form.get('contact_phone'),30), isPrivate, now, now).run()
-    let keys = []
-    try {
-      keys = await storePhotos(photos, env, id, now)
-      await env.DB.prepare('UPDATE reports SET photo_keys = ?, updated_at = ? WHERE id = ?')
-        .bind(JSON.stringify(keys), now, id).run()
-    } catch (photoError) {
-      await env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id).run()
-      throw photoError
-    }
-    await env.DB.prepare('INSERT INTO rate_limits (ip_hash, created_at) VALUES (?, ?)').bind(ipHash, now).run()
-    return json({ ok: true, id, status: 'pending', message: isPrivate ? 'Tu solicitud privada fue recibida y quedó pendiente de revisión.' : 'Tu reporte fue recibido y quedó pendiente de revisión. No será visible hasta que sea aprobado.' }, 201)
-  }
-  if (url.pathname === '/api/admin/reports' && request.method === 'GET') {
-    if (!isAdmin(request, env)) return json({ error: 'No autorizado.' }, 401)
-    const status = ['pending','approved','rejected'].includes(url.searchParams.get('status')) ? url.searchParams.get('status') : 'pending'
-    const result = await env.DB.prepare('SELECT * FROM reports WHERE status = ? ORDER BY created_at ASC LIMIT 200').bind(status).all()
-    return json({ reports: result.results || [] })
-  }
-  const reviewMatch = url.pathname.match(/^\/api\/admin\/reports\/([a-f0-9-]+)$/i)
-  if (reviewMatch && request.method === 'PATCH') {
-    if (!isAdmin(request, env)) return json({ error: 'No autorizado.' }, 401)
-    const body = await request.json().catch(() => ({}))
-    if (!['approved','rejected'].includes(body.status)) return json({ error: 'Estado de revisión no válido.' }, 422)
-    await env.DB.prepare('UPDATE reports SET status = ?, review_note = ?, updated_at = ? WHERE id = ?')
-      .bind(body.status, clean(body.review_note,500), nowSeconds(), reviewMatch[1]).run()
-    if (body.status === 'rejected') {
-      await env.DB.prepare('DELETE FROM report_images WHERE report_id = ?').bind(reviewMatch[1]).run()
-      await env.DB.prepare("UPDATE reports SET photo_keys = '[]' WHERE id = ?").bind(reviewMatch[1]).run()
-    }
-    return json({ ok: true, status: body.status })
-  }
-  return json({ error: 'Ruta no encontrada.' }, 404)
-}
-function nowSeconds() { return Math.floor(Date.now() / 1000) }
-export default {
-  async fetch(request, env) {
-    const origin = request.headers.get('Origin') || ''
-    const headers = corsHeaders(origin, env)
-    if (origin && origin !== env.ALLOWED_ORIGIN) return json({ error: 'Origen no permitido.' }, 403, headers)
-    try {
-      const response = await handle(request, env)
-      const merged = new Headers(response.headers)
-      Object.entries(headers).forEach(([key,value]) => merged.set(key,value))
-      return new Response(response.body, { status: response.status, headers: merged })
-    } catch (error) {
-      console.error('API error', error)
-      return json({ error: 'Ocurrió un error interno al procesar la solicitud. Intenta nuevamente.' }, 500, headers)
-    }
-  }
-}
+export default {async fetch(req,env){const origin=req.headers.get('Origin')||'',headers=corsHeaders(origin,env);if(origin&&origin!==env.ALLOWED_ORIGIN)return json({error:'Origen no permitido.'},403,headers);try{const res=await handle(req,env),h=new Headers(res.headers);Object.entries(headers).forEach(([k,v])=>h.set(k,v));return new Response(res.body,{status:res.status,headers:h});}catch(e){console.error('API error',e);return json({error:'Error interno al procesar la solicitud. Intenta nuevamente.'},500,headers);}}};
