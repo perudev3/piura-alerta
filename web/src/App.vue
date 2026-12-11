@@ -3,6 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import L from 'leaflet'
 
 const API = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+const isAdminRoute = window.location.pathname.replace(/\/$/, '') === '/administracion' || window.location.hash === '#administracion'
 const mapElement = ref(null)
 const reports = ref([])
 const loadingReports = ref(false)
@@ -11,14 +12,13 @@ const compressingPhotos = ref(false)
 const message = ref('')
 const error = ref('')
 const activeTab = ref('todos')
-const mapMarkers = []
+let reportLayer, roadLayer, directoryLayer, osmFacilityLayer
 const osmFacilityCount = ref(0)
 const osmFacilityStatus = ref('Cargando puntos de referencia…')
-let osmFacilityLayer
 const officialAlerts = ref([])
 const roadStatuses = ref([])
 const directoryItems = ref([])
-const adminToken = ref(sessionStorage.getItem('pa_admin_token') || '')
+const adminToken = ref(isAdminRoute ? (sessionStorage.getItem('pa_admin_token') || '') : '')
 const adminLogged = ref(false)
 const adminBusy = ref(false)
 const adminError = ref('')
@@ -84,29 +84,39 @@ async function loadReports() {
 }
 function updateMarkers() {
   if (!map) return
-  mapMarkers.forEach(marker => marker.remove())
-  mapMarkers.length = 0
+  ;[reportLayer, roadLayer, directoryLayer].forEach(layer => layer?.clearLayers())
   reports.value.forEach(item => {
-    if (item.latitude && item.longitude) {
-      const marker = L.marker([item.latitude, item.longitude]).addTo(map)
-        .bindPopup('<strong>Reporte ciudadano revisado</strong><br>' + escapeHtml(item.location_text || item.district || 'Piura') + '<br>' + escapeHtml(item.category))
-      mapMarkers.push(marker)
-    }
+    const lat = Number(item.latitude), lon = Number(item.longitude)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+    const label = categories.find(x => x.value === item.category)?.label || 'Reporte ciudadano'
+    L.circleMarker([lat, lon], { radius: 9, color: '#b83232', fillColor: '#e35b4e', fillOpacity: .9, weight: 2 })
+      .bindPopup('<strong>Reporte ciudadano aprobado</strong><br>' + escapeHtml(label) + '<br>' + escapeHtml(item.location_text || item.district || 'Piura') + '<br><small>Hecho: ' + escapeHtml(formatDate(item.incident_at)) + '</small><br>' + escapeHtml(item.description || '').slice(0, 240))
+      .addTo(reportLayer)
   })
   roadStatuses.value.forEach(item => {
-    if (item.latitude && item.longitude) {
-      const marker = L.circleMarker([item.latitude, item.longitude], {radius:8,color:item.status==='blocked'?'#c0392b':item.status==='affected'?'#d58a21':'#159a78',fillOpacity:.8})
-        .addTo(map).bindPopup('<strong>Estado de vía</strong><br>'+escapeHtml(item.title)+'<br>'+escapeHtml(item.status)+'<br>'+escapeHtml(item.location_text))
-      mapMarkers.push(marker)
-    }
+    const lat = Number(item.latitude), lon = Number(item.longitude)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+    const color = item.status === 'blocked' ? '#c0392b' : item.status === 'affected' ? '#d58a21' : item.status === 'passable' ? '#159a78' : '#657786'
+    L.circleMarker([lat, lon], { radius: 9, color, fillColor: color, fillOpacity: .9, weight: 2 })
+      .bindPopup('<strong>Estado de vía · ' + escapeHtml(item.status) + '</strong><br>' + escapeHtml(item.title) + '<br>' + escapeHtml(item.location_text) + '<br><small>Fuente: ' + escapeHtml(item.source_name || 'No indicada') + ' · Observado: ' + escapeHtml(formatDate(item.observed_at)) + '</small>')
+      .addTo(roadLayer)
   })
   directoryItems.value.forEach(item => {
-    if (item.latitude && item.longitude) {
-      const marker = L.circleMarker([item.latitude, item.longitude], {radius:6,color:'#2477a5',fillOpacity:.85})
-        .addTo(map).bindPopup('<strong>'+escapeHtml(item.name)+'</strong><br>'+escapeHtml(item.category)+'<br>'+escapeHtml(item.address))
-      mapMarkers.push(marker)
-    }
+    const lat = Number(item.latitude), lon = Number(item.longitude)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+    L.circleMarker([lat, lon], { radius: 7, color: '#2477a5', fillColor: '#4a9bc5', fillOpacity: .9, weight: 2 })
+      .bindPopup('<strong>' + escapeHtml(item.name) + '</strong><br>' + escapeHtml(item.category) + '<br>' + escapeHtml(item.address) + '<br><small>Fuente: ' + escapeHtml(item.source_name || 'No indicada') + ' · Verificado: ' + escapeHtml(formatDate(item.verified_at)) + '</small>')
+      .addTo(directoryLayer)
   })
+}
+function locateMapUser() {
+  if (!navigator.geolocation) { error.value = 'Este navegador no permite obtener tu ubicación.'; return }
+  navigator.geolocation.getCurrentPosition(position => {
+    const point = [position.coords.latitude, position.coords.longitude]
+    map?.setView(point, 16)
+    L.circleMarker(point, { radius: 10, color: '#145da0', fillColor: '#3b82c4', fillOpacity: .95 }).addTo(map)
+      .bindPopup('Tu ubicación actual · solo visible en este navegador').openPopup()
+  }, () => { error.value = 'No se pudo obtener tu ubicación. Revisa los permisos del navegador.' }, { enableHighAccuracy: true, timeout: 12000 })
 }
 async function loadOSMFacilities() {
   if (!map || !osmFacilityLayer) return
@@ -311,23 +321,25 @@ async function submitReport() {
 onMounted(() => {
   map = L.map(mapElement.value, { scrollWheelZoom: false }).setView([-5.1945, -80.6328], 12)
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map)
-  L.marker([-5.1945, -80.6328]).addTo(map).bindPopup('Centro de Piura · referencia cartográfica')
+  reportLayer = L.layerGroup().addTo(map)
+  roadLayer = L.layerGroup().addTo(map)
+  directoryLayer = L.layerGroup().addTo(map)
   osmFacilityLayer = L.layerGroup().addTo(map)
-  L.control.layers(null, { 'Servicios y equipamientos (OpenStreetMap)': osmFacilityLayer }, { collapsed: false }).addTo(map)
+  L.control.layers(null, { 'Reportes ciudadanos aprobados': reportLayer, 'Estados de vías revisados': roadLayer, 'Directorio verificado': directoryLayer, 'Servicios cartográficos OSM (no oficiales)': osmFacilityLayer }, { collapsed: false }).addTo(map)
   loadOSMFacilities()
   loadReports()
   loadPublicData()
-  if (adminToken.value) loadAdmin()
+  if (isAdminRoute && adminToken.value) loadAdmin()
 })
 onBeforeUnmount(() => { if (map) map.remove() })
 </script>
 
 <template>
-  <div class="site-shell">
+  <div class="site-shell" :class="{ 'admin-only-page': isAdminRoute }">
     <div class="topline"><div class="container top-line-inner"><span><span class="live-dot"></span> Información comunitaria de Piura</span><span class="top-note">Consulta siempre las fuentes oficiales ante una emergencia</span></div></div>
     <header class="header"><div class="container nav">
       <a class="brand" href="#" aria-label="Piura Alerta, inicio"><span class="brand-mark">PA</span><span><strong>PIURA</strong><b>ALERTA</b></span></a>
-      <nav class="nav-links"><a href="#mapa">Mapa</a><a href="#reportes">Reportes</a><a href="#publicar">Publicar</a><a href="#alertas">Alertas</a><a href="#administracion">Administración</a></nav>
+      <nav class="nav-links"><a href="#mapa">Mapa</a><a href="#reportes">Reportes</a><a href="#publicar">Publicar</a><a href="#alertas">Alertas</a><a href="#vias">Vías</a><a href="#directorio">Ayuda</a></nav>
       <a class="nav-action" href="#publicar">Publicar información <span>＋</span></a>
     </div></header>
     <main>
@@ -364,7 +376,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
       </div></section>
       <section class="section map-section" id="mapa"><div class="container">
         <div class="section-heading"><div><div class="eyebrow">UBICACIÓN</div><h2>Piura en el mapa</h2><p>Visualiza reportes revisados, estados viales y servicios cercanos registrados en OpenStreetMap.</p><small class="map-data-status">{{ osmFacilityStatus }}</small></div><span class="map-label"><span class="map-dot"></span> OpenStreetMap</span></div>
-        <div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa de reportes, vías y servicios de Piura"></div><div class="map-caption">Piura · {{ osmFacilityCount }} puntos de servicios/equipamientos de OpenStreetMap · {{ reports.length }} reportes ciudadanos aprobados · {{ roadStatuses.length }} estados viales · {{ directoryItems.length }} puntos del directorio</div></div><p class="map-disclaimer">Los servicios de OpenStreetMap son referencias cartográficas comunitarias, no una confirmación oficial de funcionamiento. Las alertas y vías solo aparecen cuando cuentan con ubicación geográfica registrada. Comprueba siempre la información antes de desplazarte.</p>
+        <div class="map-tools"><button type="button" class="location-button" @click="locateMapUser">◎ Centrar en mi ubicación</button><span class="map-legend"><i class="legend-report"></i> Reportes <i class="legend-road"></i> Vías <i class="legend-directory"></i> Directorio</span></div><div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa interactivo de reportes ciudadanos aprobados, estados viales y servicios de ayuda"></div><div class="map-caption">Piura · {{ osmFacilityCount }} puntos de servicios/equipamientos de OpenStreetMap · {{ reports.length }} reportes ciudadanos aprobados · {{ roadStatuses.length }} estados viales · {{ directoryItems.length }} puntos del directorio</div></div><p class="map-disclaimer">Activa o desactiva capas desde el control del mapa. Los reportes solo aparecen después de aprobación; las vías y el directorio requieren coordenadas registradas. Las alertas sin coordenadas no se ubican artificialmente. OpenStreetMap aporta referencias comunitarias, no confirma disponibilidad ni seguridad. Comprueba siempre fuente y fecha antes de desplazarte.</p>
       </div></section>
       <section class="section reports-section" id="reportes"><div class="container">
         <div class="section-heading reports-heading"><div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>Solo se muestran reportes aprobados por moderación. Verifica siempre su fecha.</p></div><span class="count-chip">{{ reports.length }} reportes publicados</span></div>
@@ -389,7 +401,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
         <div v-if="directoryItems.length" class="data-grid"><article v-for="item in directoryItems" :key="item.id" class="data-card"><div class="report-card-top"><span>{{ item.category }}</span><b>Verificado {{ formatDate(item.verified_at) }}</b></div><h3>{{ item.name }}</h3><p>{{ item.address }} · {{ item.district }}</p><p v-if="item.phone"><strong>Teléfono:</strong> {{ item.phone }}</p><a :href="item.source_url" target="_blank" rel="noreferrer">Fuente: {{ item.source_name }} ↗</a></article></div>
         <div v-else class="empty-state"><h3>Directorio en preparación</h3><p>No publicaremos números ni direcciones sin verificar.</p></div>
       </div></section>
-      <section class="section admin-section" id="administracion"><div class="container">
+      <section v-if="isAdminRoute" class="section admin-section" id="administracion"><div class="container admin-back"><a href="/">← Volver a PIURA ALERTA pública</a></div><div class="container">
         <div class="section-heading"><div><div class="eyebrow">GESTIÓN INTERNA</div><h2>Panel de administración</h2><p>Acceso restringido para moderar y mantener la información.</p></div></div>
         <div v-if="!adminLogged" class="admin-login"><form @submit.prevent="adminLogin"><label>Clave administrativa</label><input v-model="adminToken" type="password" autocomplete="current-password" placeholder="Clave privada" required/><button class="submit-button" :disabled="adminBusy">{{ adminBusy?'Validando…':'Ingresar al panel' }}</button></form></div>
         <div v-else class="admin-dashboard">
