@@ -118,3 +118,16 @@ CREATE TABLE IF NOT EXISTS admin_audit_log (
  created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_log(created_at DESC);
+
+
+CREATE TABLE IF NOT EXISTS report_images (
+ id TEXT PRIMARY KEY,
+ report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+ original_name TEXT NOT NULL,
+ mime_type TEXT NOT NULL CHECK(mime_type IN ('image/jpeg','image/png','image/webp')),
+ public_path TEXT NOT NULL UNIQUE,
+ byte_size INTEGER NOT NULL CHECK(byte_size > 0 AND byte_size <= 614400),
+ image_data BLOB NOT NULL,
+ created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_report_images_report ON report_images(report_id,created_at);
