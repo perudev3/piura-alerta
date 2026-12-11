@@ -108,3 +108,15 @@
 .map-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:8px}
 .legend-report{background:#e35b4e}.legend-road{background:#d58a21}.legend-directory{background:#4a9bc5}
 @media(max-width:600px){.map-tools{align-items:flex-start}.map-legend{font-size:11px}.leaflet-control-layers{max-width:190px;font-size:12px}}
+
+/* Fotos ciudadanas: vista ampliada sin abandonar la landing */
+.report-photos{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.report-photo-button{position:relative;display:block;width:min(100%,280px);height:210px;padding:0;overflow:hidden;border:1px solid #d7e1e6;border-radius:12px;background:#edf2f4;cursor:zoom-in;box-shadow:0 2px 8px rgba(20,45,60,.10)}
+.report-photo-button img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .2s ease}
+.report-photo-button:hover img{transform:scale(1.035)}
+.report-photo-button span{position:absolute;right:9px;bottom:9px;padding:5px 9px;border-radius:20px;background:rgba(12,31,43,.78);color:white;font-size:12px;font-weight:700}
+.photo-lightbox{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;padding:56px 18px 24px;background:rgba(5,15,23,.92)}
+.photo-lightbox-image{display:block;max-width:min(1100px,96vw);max-height:calc(100vh - 125px);width:auto;height:auto;object-fit:contain;border-radius:10px;box-shadow:0 12px 48px rgba(0,0,0,.4)}
+.photo-lightbox p{margin:0;color:#fff;text-align:center;font-size:13px}
+.photo-lightbox-close{position:absolute;top:12px;right:16px;width:44px;height:44px;border:0;border-radius:50%;background:#fff;color:#172b36;font-size:32px;line-height:1;cursor:pointer}
+@media(max-width:600px){.report-photo-button{width:100%;height:230px}.photo-lightbox{padding:60px 10px 20px}.photo-lightbox-image{max-width:100%;max-height:calc(100vh - 115px)}}
