@@ -57,6 +57,7 @@ const categories = [
   { value: 'ayuda_privada', label: 'Solicitar ayuda (privado)' }
 ]
 const publicCategories = ['inundacion', 'via_bloqueada', 'riesgo', 'servicio', 'informacion']
+const imageUrl = photo => { const value = String(photo || ''); const path = value.startsWith('/api/images/') ? value : '/api/images/' + value; return API + path }
 const formatDate = value => {
   if (!value) return 'Fecha no disponible'
   const date = typeof value === 'number' || /^\d+$/.test(String(value)) ? new Date(Number(value) * 1000) : new Date(value)
