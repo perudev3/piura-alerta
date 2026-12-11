@@ -12,7 +12,7 @@ const compressingPhotos = ref(false)
 const message = ref('')
 const error = ref('')
 const activeTab = ref('todos')
-let reportLayer, roadLayer, directoryLayer, osmFacilityLayer
+let reportLayer, roadLayer, directoryLayer, alertLayer, osmFacilityLayer
 const osmFacilityCount = ref(0)
 const osmFacilityStatus = ref('Cargando puntos de referencia…')
 const officialAlerts = ref([])
@@ -30,7 +30,7 @@ const adminAlerts = ref([])
 const adminDirectory = ref([])
 const adminRoads = ref([])
 const adminStatus = ref('pending')
-const alertForm = ref({title:'',message:'',authority:'',source_url:'',severity:'moderada',district:'',area_text:'',status:'draft'})
+const alertForm = ref({title:'',message:'',authority:'',source_url:'',severity:'moderada',district:'',area_text:'',latitude:'',longitude:'',status:'draft'})
 const directoryForm = ref({name:'',category:'hospital',address:'',district:'',phone:'',latitude:'',longitude:'',source_name:'',source_url:''})
 const roadForm = ref({title:'',description:'',district:'',location_text:'',latitude:'',longitude:'',status:'blocked',source_name:'',source_url:'',expires_at:''})
 
@@ -84,7 +84,7 @@ async function loadReports() {
 }
 function updateMarkers() {
   if (!map) return
-  ;[reportLayer, roadLayer, directoryLayer].forEach(layer => layer?.clearLayers())
+  ;[reportLayer, roadLayer, directoryLayer, alertLayer].forEach(layer => layer?.clearLayers())
   reports.value.forEach(item => {
     const lat = Number(item.latitude), lon = Number(item.longitude)
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
@@ -100,6 +100,13 @@ function updateMarkers() {
     L.circleMarker([lat, lon], { radius: 9, color, fillColor: color, fillOpacity: .9, weight: 2 })
       .bindPopup('<strong>Estado de vía · ' + escapeHtml(item.status) + '</strong><br>' + escapeHtml(item.title) + '<br>' + escapeHtml(item.location_text) + '<br><small>Fuente: ' + escapeHtml(item.source_name || 'No indicada') + ' · Observado: ' + escapeHtml(formatDate(item.observed_at)) + '</small>')
       .addTo(roadLayer)
+  })
+  officialAlerts.value.forEach(item => {
+    const lat = Number(item.latitude), lon = Number(item.longitude)
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
+    L.circleMarker([lat, lon], { radius: 11, color: '#7b3fa1', fillColor: '#9b59b6', fillOpacity: .92, weight: 2 })
+      .bindPopup('<strong>Alerta oficial · ' + escapeHtml(item.severity) + '</strong><br>' + escapeHtml(item.title) + '<br>' + escapeHtml(item.authority) + '<br>' + escapeHtml(item.area_text || item.district || 'Piura') + '<br><small>Inicio: ' + escapeHtml(formatDate(item.starts_at)) + '</small><br><a href="' + escapeHtml(item.source_url) + '" target="_blank" rel="noreferrer">Consultar fuente oficial</a>')
+      .addTo(alertLayer)
   })
   directoryItems.value.forEach(item => {
     const lat = Number(item.latitude), lon = Number(item.longitude)
@@ -252,7 +259,7 @@ async function adminLogin(){if(!adminToken.value.trim()){adminError.value='Ingre
 function adminLogout(){Object.values(adminPhotoUrls.value).flat().forEach(url=>URL.revokeObjectURL(url));adminPhotoUrls.value={};adminLogged.value=false;adminToken.value='';sessionStorage.removeItem('pa_admin_token')}
 async function reviewReport(item,status){try{await adminRequest('/api/admin/reports/'+item.id,{method:'PATCH',body:JSON.stringify({status})});adminMessage.value='Moderación guardada.';await loadAdmin();await loadReports()}catch(e){adminError.value=e.message}}
 async function updateHelp(item,status){try{await adminRequest('/api/admin/help-requests/'+item.id,{method:'PATCH',body:JSON.stringify({status,internal_notes:item.internal_notes||''})});await loadAdmin()}catch(e){adminError.value=e.message}}
-async function createAlert(){try{await adminRequest('/api/admin/alerts',{method:'POST',body:JSON.stringify({...alertForm.value,starts_at:Math.floor(Date.now()/1000)})});alertForm.value={title:'',message:'',authority:'',source_url:'',severity:'moderada',district:'',area_text:'',status:'draft'};adminMessage.value='Alerta guardada.';await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
+async function createAlert(){try{await adminRequest('/api/admin/alerts',{method:'POST',body:JSON.stringify({...alertForm.value,starts_at:Math.floor(Date.now()/1000)})});alertForm.value={title:'',message:'',authority:'',source_url:'',severity:'moderada',district:'',area_text:'',latitude:'',longitude:'',status:'draft'};adminMessage.value='Alerta guardada.';await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
 async function setAlertStatus(item,status){try{await adminRequest('/api/admin/alerts/'+item.id,{method:'PATCH',body:JSON.stringify({status})});await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
 async function createDirectoryItem(){try{await adminRequest('/api/admin/directory',{method:'POST',body:JSON.stringify(directoryForm.value)});directoryForm.value={name:'',category:'hospital',address:'',district:'',phone:'',latitude:'',longitude:'',source_name:'',source_url:''};adminMessage.value='Contacto guardado.';await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
 async function toggleDirectory(item){try{await adminRequest('/api/admin/directory/'+item.id,{method:'PATCH',body:JSON.stringify({is_active:!item.is_active})});await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
@@ -324,8 +331,9 @@ onMounted(() => {
   reportLayer = L.layerGroup().addTo(map)
   roadLayer = L.layerGroup().addTo(map)
   directoryLayer = L.layerGroup().addTo(map)
+  alertLayer = L.layerGroup().addTo(map)
   osmFacilityLayer = L.layerGroup().addTo(map)
-  L.control.layers(null, { 'Reportes ciudadanos aprobados': reportLayer, 'Estados de vías revisados': roadLayer, 'Directorio verificado': directoryLayer, 'Servicios cartográficos OSM (no oficiales)': osmFacilityLayer }, { collapsed: false }).addTo(map)
+  L.control.layers(null, { 'Reportes ciudadanos aprobados': reportLayer, 'Estados de vías revisados': roadLayer, 'Directorio verificado': directoryLayer, 'Alertas oficiales con ubicación': alertLayer, 'Servicios cartográficos OSM (no oficiales)': osmFacilityLayer }, { collapsed: false }).addTo(map)
   loadOSMFacilities()
   loadReports()
   loadPublicData()
@@ -376,7 +384,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
       </div></section>
       <section class="section map-section" id="mapa"><div class="container">
         <div class="section-heading"><div><div class="eyebrow">UBICACIÓN</div><h2>Piura en el mapa</h2><p>Visualiza reportes revisados, estados viales y servicios cercanos registrados en OpenStreetMap.</p><small class="map-data-status">{{ osmFacilityStatus }}</small></div><span class="map-label"><span class="map-dot"></span> OpenStreetMap</span></div>
-        <div class="map-tools"><button type="button" class="location-button" @click="locateMapUser">◎ Centrar en mi ubicación</button><span class="map-legend"><i class="legend-report"></i> Reportes <i class="legend-road"></i> Vías <i class="legend-directory"></i> Directorio</span></div><div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa interactivo de reportes ciudadanos aprobados, estados viales y servicios de ayuda"></div><div class="map-caption">Piura · {{ osmFacilityCount }} puntos de servicios/equipamientos de OpenStreetMap · {{ reports.length }} reportes ciudadanos aprobados · {{ roadStatuses.length }} estados viales · {{ directoryItems.length }} puntos del directorio</div></div><p class="map-disclaimer">Activa o desactiva capas desde el control del mapa. Los reportes solo aparecen después de aprobación; las vías y el directorio requieren coordenadas registradas. Las alertas sin coordenadas no se ubican artificialmente. OpenStreetMap aporta referencias comunitarias, no confirma disponibilidad ni seguridad. Comprueba siempre fuente y fecha antes de desplazarte.</p>
+        <div class="map-tools"><button type="button" class="location-button" @click="locateMapUser">◎ Centrar en mi ubicación</button><span class="map-legend"><i class="legend-report"></i> Reportes <i class="legend-road"></i> Vías <i class="legend-directory"></i> Directorio</span></div><div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa interactivo de reportes ciudadanos aprobados, estados viales y servicios de ayuda"></div><div class="map-caption">Piura · {{ osmFacilityCount }} puntos OSM · {{ reports.length }} reportes aprobados · {{ roadStatuses.length }} estados viales · {{ directoryItems.length }} puntos del directorio · {{ officialAlerts.length }} alertas oficiales</div></div><p class="map-disclaimer">Activa o desactiva capas desde el control del mapa. Los reportes solo aparecen después de aprobación; las vías y el directorio requieren coordenadas registradas. Las alertas sin coordenadas no se ubican artificialmente. OpenStreetMap aporta referencias comunitarias, no confirma disponibilidad ni seguridad. Comprueba siempre fuente y fecha antes de desplazarte.</p>
       </div></section>
       <section class="section reports-section" id="reportes"><div class="container">
         <div class="section-heading reports-heading"><div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>Solo se muestran reportes aprobados por moderación. Verifica siempre su fecha.</p></div><span class="count-chip">{{ reports.length }} reportes publicados</span></div>
@@ -412,7 +420,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
           <div class="admin-block"><h3>Solicitudes privadas de ayuda</h3><p class="admin-help-note">Información confidencial: solo visible para administración.</p>
             <article v-for="item in adminHelp" :key="item.id" class="admin-item"><div><strong>{{ item.assistance_type || item.description }}</strong><p>{{ item.contact_name || 'Sin nombre' }} · {{ item.contact_phone || 'Sin teléfono' }}</p><small>{{ item.precise_location || item.location_text }} · {{ formatDate(item.created_at) }}</small><textarea v-model="item.internal_notes" rows="2" placeholder="Notas internas"></textarea></div><select v-model="item.assigned_status" @change="updateHelp(item,item.assigned_status)"><option value="pending">Pendiente</option><option value="contacted">Contactado</option><option value="in_progress">En gestión</option><option value="resolved">Resuelto</option><option value="closed">Cerrado</option></select></article><p v-if="!adminHelp.length" class="admin-empty">No hay solicitudes.</p>
           </div>
-          <div class="admin-block"><h3>Publicar alerta oficial</h3><form class="admin-form" @submit.prevent="createAlert"><input v-model.trim="alertForm.title" placeholder="Título" required/><textarea v-model.trim="alertForm.message" placeholder="Mensaje" rows="3" required></textarea><div class="form-row"><input v-model.trim="alertForm.authority" placeholder="Autoridad emisora" required/><select v-model="alertForm.severity"><option value="informativa">Informativa</option><option value="moderada">Moderada</option><option value="alta">Alta</option><option value="extrema">Extrema</option></select></div><input v-model.trim="alertForm.source_url" type="url" placeholder="URL oficial HTTPS" required/><div class="form-row"><input v-model.trim="alertForm.district" placeholder="Distrito"/><input v-model.trim="alertForm.area_text" placeholder="Zona"/></div><select v-model="alertForm.status"><option value="draft">Borrador</option><option value="published">Publicar ahora</option></select><button class="submit-button">Guardar alerta</button></form>
+          <div class="admin-block"><h3>Publicar alerta oficial</h3><form class="admin-form" @submit.prevent="createAlert"><input v-model.trim="alertForm.title" placeholder="Título" required/><textarea v-model.trim="alertForm.message" placeholder="Mensaje" rows="3" required></textarea><div class="form-row"><input v-model.trim="alertForm.authority" placeholder="Autoridad emisora" required/><select v-model="alertForm.severity"><option value="informativa">Informativa</option><option value="moderada">Moderada</option><option value="alta">Alta</option><option value="extrema">Extrema</option></select></div><input v-model.trim="alertForm.source_url" type="url" placeholder="URL oficial HTTPS" required/><div class="form-row"><input v-model.trim="alertForm.district" placeholder="Distrito"/><input v-model.trim="alertForm.area_text" placeholder="Zona"/></div><div class="form-row"><input v-model="alertForm.latitude" type="number" step="any" placeholder="Latitud (opcional)"/><input v-model="alertForm.longitude" type="number" step="any" placeholder="Longitud (opcional)"/></div><small>Para ubicar la alerta en el mapa, ingresa ambas coordenadas de Piura.</small><select v-model="alertForm.status"><option value="draft">Borrador</option><option value="published">Publicar ahora</option></select><button class="submit-button">Guardar alerta</button></form>
             <article v-for="item in adminAlerts" :key="item.id" class="admin-item"><div><strong>{{ item.title }}</strong><small>{{ item.authority }} · {{ item.status }}</small></div><button v-if="item.status!=='published'" @click="setAlertStatus(item,'published')">Publicar</button><button v-else class="danger" @click="setAlertStatus(item,'expired')">Retirar</button></article>
           </div>
           <div class="admin-block"><h3>Directorio verificado</h3><form class="admin-form" @submit.prevent="createDirectoryItem"><input v-model.trim="directoryForm.name" placeholder="Establecimiento" required/><div class="form-row"><select v-model="directoryForm.category"><option value="hospital">Hospital</option><option value="health_center">Centro de salud</option><option value="firefighters">Bomberos</option><option value="police">Policía</option><option value="shelter">Albergue</option><option value="support_point">Punto de apoyo</option><option value="other">Otro</option></select><input v-model.trim="directoryForm.phone" placeholder="Teléfono"/></div><input v-model.trim="directoryForm.address" placeholder="Dirección" required/><div class="form-row"><input v-model.trim="directoryForm.district" placeholder="Distrito"/><input v-model.trim="directoryForm.source_name" placeholder="Fuente verificadora" required/></div><input v-model.trim="directoryForm.source_url" type="url" placeholder="URL oficial HTTPS" required/><div class="form-row"><input v-model="directoryForm.latitude" type="number" step="any" placeholder="Latitud"/><input v-model="directoryForm.longitude" type="number" step="any" placeholder="Longitud"/></div><button class="submit-button">Agregar al directorio</button></form>
