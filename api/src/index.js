@@ -18,7 +18,7 @@ async function audit(env,action,type,id,details=''){await env.DB.prepare('INSERT
 async function handle(req,env){
  const u=new URL(req.url),p=u.pathname,m=req.method;
  if(m==='OPTIONS')return new Response(null,{status:204});
- if(p==='/api/health'&&m==='GET')return json({ok:true,service:'piura-alerta-api',database:'connected'});
+ if(p==='/api/health'&&m==='GET'){await env.DB.prepare('SELECT 1 AS ok').first();return json({ok:true,service:'piura-alerta-api',database:'connected',checked_at:now()});}
  if(p==='/api/reports'&&m==='GET'){
   const r=await env.DB.prepare("SELECT id,category,description,district,location_text,latitude,longitude,incident_at,created_at,confirmations_count,photo_keys FROM reports WHERE status='approved' AND is_private=0 ORDER BY created_at DESC LIMIT 100").all();
   return json({reports:(r.results||[]).map(({photo_keys,...x})=>{let paths=[];try{paths=JSON.parse(photo_keys||'[]')}catch{}return {...x,photos:paths.map(x=>new URL(x,req.url).toString())};})});
