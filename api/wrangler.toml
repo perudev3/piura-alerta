@@ -10,6 +10,3 @@ binding = "DB"
 database_name = "piura-alerta-db"
 database_id = "4d1e4026-7f16-4f21-8115-fe014ffdb3d5"
 
-[[r2_buckets]]
-binding = "PHOTOS"
-bucket_name = "piura-alerta-fotos"
