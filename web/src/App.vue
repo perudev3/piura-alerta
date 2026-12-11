@@ -336,7 +336,7 @@ onMounted(() => {
   directoryLayer = L.layerGroup().addTo(map)
   alertLayer = L.layerGroup().addTo(map)
   osmFacilityLayer = L.layerGroup().addTo(map)
-  L.control.layers(null, { 'Reportes ciudadanos aprobados': reportLayer, 'Estados de vías revisados': roadLayer, 'Directorio verificado': directoryLayer, 'Alertas oficiales con ubicación': alertLayer, 'Servicios cartográficos OSM (no oficiales)': osmFacilityLayer }, { collapsed: false }).addTo(map)
+  L.control.layers(null, { 'Reportes ciudadanos aprobados': reportLayer, 'Estados de vías revisados': roadLayer, 'Directorio verificado': directoryLayer, 'Alertas oficiales con ubicación': alertLayer, 'Servicios cartográficos OSM (no oficiales)': osmFacilityLayer }, { collapsed: true, position: 'topright' }).addTo(map)
   loadOSMFacilities()
   loadReports()
   loadPublicData()
