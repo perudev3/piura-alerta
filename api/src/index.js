@@ -25,18 +25,25 @@ function isAdmin(request, env) {
   const token = request.headers.get('Authorization') || ''
   return Boolean(env.ADMIN_TOKEN && token === 'Bearer ' + env.ADMIN_TOKEN)
 }
-async function uploadPhotos(files, env, id) {
-  const urls = []
+function safeImageName(value) {
+  return clean(value, 100).replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100) || 'foto'
+}
+async function storePhotos(files, env, reportId, now) {
+  const paths = []
   for (const file of files) {
-    if (!file.size) continue
-    if (file.size > 5 * 1024 * 1024) throw new Error('Cada fotografía debe pesar como máximo 5 MB.')
+    if (!file || !file.size) continue
+    if (file.size > 600 * 1024) throw new Error('Cada fotografía debe pesar como máximo 600 KB después de la compresión.')
     if (!['image/jpeg','image/png','image/webp'].includes(file.type)) throw new Error('Solo se permiten imágenes JPG, PNG o WEBP.')
-    const ext = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1]
-    const key = 'reports/' + id + '/' + crypto.randomUUID() + '.' + ext
-    await env.PHOTOS.put(key, file.stream(), { httpMetadata: { contentType: file.type } })
-    urls.push(key)
+    const id = crypto.randomUUID()
+    const publicPath = '/api/images/' + id
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    await env.DB.prepare(`INSERT INTO report_images
+      (id, report_id, original_name, mime_type, public_path, byte_size, image_data, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(id, reportId, safeImageName(file.name), file.type, publicPath, bytes.byteLength, bytes, now).run()
+    paths.push(publicPath)
   }
-  return urls
+  return paths
 }
 async function handle(request, env) {
   const url = new URL(request.url)
@@ -44,29 +51,27 @@ async function handle(request, env) {
   if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true, service: 'piura-alerta-api' })
   if (url.pathname === '/api/reports' && request.method === 'GET') {
     const result = await env.DB.prepare("SELECT id, category, description, district, location_text, latitude, longitude, incident_at, created_at, photo_keys FROM reports WHERE status = 'approved' AND is_private = 0 ORDER BY created_at DESC LIMIT 100").all()
-    const origin = new URL(request.url).origin
     const reports = (result.results || []).map(({ photo_keys, ...item }) => {
-      let keys = []
-      try { keys = JSON.parse(photo_keys || '[]') } catch {}
-      return { ...item, photos: keys.map((_, index) => origin + '/api/reports/' + item.id + '/photos/' + index) }
+      let paths = []
+      try { paths = JSON.parse(photo_keys || '[]') } catch {}
+      return { ...item, photos: paths }
     })
     return json({ reports })
   }
-  const photoMatch = url.pathname.match(/^\\/api\\/reports\\/([a-f0-9-]+)\\/photos\\/(\\d+)$/i)
-  if (photoMatch && request.method === 'GET') {
-    const report = await env.DB.prepare("SELECT photo_keys FROM reports WHERE id = ? AND status = 'approved' AND is_private = 0").bind(photoMatch[1]).first()
-    if (!report) return json({ error: 'Fotografía no disponible.' }, 404)
-    let keys = []
-    try { keys = JSON.parse(report.photo_keys || '[]') } catch {}
-    const key = keys[Number(photoMatch[2])]
-    if (!key) return json({ error: 'Fotografía no disponible.' }, 404)
-    const object = await env.PHOTOS.get(key)
-    if (!object) return json({ error: 'Fotografía no disponible.' }, 404)
-    const headers = new Headers()
-    object.writeHttpMetadata(headers)
-    headers.set('Cache-Control', 'public, max-age=300')
-    headers.set('X-Content-Type-Options', 'nosniff')
-    return new Response(object.body, { headers })
+  const imageMatch = url.pathname.match(/^\\/api\\/images\\/([a-f0-9-]+)$/i)
+  if (imageMatch && request.method === 'GET') {
+    const image = await env.DB.prepare(`SELECT i.image_data, i.mime_type
+      FROM report_images i
+      INNER JOIN reports r ON r.id = i.report_id
+      WHERE i.id = ? AND r.status = 'approved' AND r.is_private = 0`)
+      .bind(imageMatch[1]).first()
+    if (!image) return json({ error: 'Fotografía no disponible.' }, 404)
+    return new Response(image.image_data, { headers: {
+      'Content-Type': image.mime_type,
+      'Content-Length': String(image.image_data.byteLength),
+      'Cache-Control': 'public, max-age=86400',
+      'X-Content-Type-Options': 'nosniff'
+    }})
   }
   if (url.pathname === '/api/reports' && request.method === 'POST') {
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
@@ -92,12 +97,22 @@ async function handle(request, env) {
     if (!incidentAt || Number.isNaN(Date.parse(incidentAt)) || Date.parse(incidentAt) > Date.now() + 60000) return json({ error: 'Indica una fecha y hora válida del hecho.' }, 422)
     const isPrivate = category === 'ayuda_privada' ? 1 : 0
     const id = crypto.randomUUID()
-    const photos = [...form.getAll('photos')]
+    const photos = [...form.getAll('photos')].filter(file => file && file.size > 0)
     if (photos.length > 3) return json({ error: 'Puedes adjuntar como máximo 3 fotografías.' }, 422)
-    const keys = await uploadPhotos(photos, env, id)
+    if (photos.some(file => file.size > 600 * 1024)) return json({ error: 'Cada fotografía debe pesar como máximo 600 KB. Comprímela e inténtalo nuevamente.' }, 422)
+    if (photos.some(file => !['image/jpeg','image/png','image/webp'].includes(file.type))) return json({ error: 'Solo se permiten imágenes JPG, PNG o WEBP.' }, 422)
     await env.DB.prepare(`INSERT INTO reports (id, category, description, district, location_text, latitude, longitude, incident_at, contact_name, contact_phone, photo_keys, status, is_private, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
-      .bind(id, category, description, district, location || district, latitude, longitude, new Date(incidentAt).toISOString(), clean(form.get('contact_name'),100), clean(form.get('contact_phone'),30), JSON.stringify(keys), isPrivate, now, now).run()
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'pending', ?, ?, ?)`)
+      .bind(id, category, description, district, location || district, latitude, longitude, new Date(incidentAt).toISOString(), clean(form.get('contact_name'),100), clean(form.get('contact_phone'),30), isPrivate, now, now).run()
+    let keys = []
+    try {
+      keys = await storePhotos(photos, env, id, now)
+      await env.DB.prepare('UPDATE reports SET photo_keys = ?, updated_at = ? WHERE id = ?')
+        .bind(JSON.stringify(keys), now, id).run()
+    } catch (photoError) {
+      await env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id).run()
+      throw photoError
+    }
     await env.DB.prepare('INSERT INTO rate_limits (ip_hash, created_at) VALUES (?, ?)').bind(ipHash, now).run()
     return json({ ok: true, id, status: 'pending', message: isPrivate ? 'Tu solicitud privada fue recibida y quedó pendiente de revisión.' : 'Tu reporte fue recibido y quedó pendiente de revisión. No será visible hasta que sea aprobado.' }, 201)
   }
