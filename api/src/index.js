@@ -87,7 +87,8 @@ async function handle(request, env) {
     if (!allowedCategories.has(category)) return json({ error: 'Selecciona una categoría válida.' }, 422)
     if (description.length < 20) return json({ error: 'La descripción debe tener al menos 20 caracteres.' }, 422)
     if (!district && !location) return json({ error: 'Indica el distrito o una referencia de ubicación.' }, 422)
-    if ((latitude === null) !== (longitude === null)) return json({ error: 'Debes enviar ambas coordenadas o ninguna.' }, 422)\n    if (Number.isNaN(latitude) || Number.isNaN(longitude)) return json({ error: 'Las coordenadas no corresponden a una ubicación válida de la zona de Piura.' }, 422)
+    if ((latitude === null) !== (longitude === null)) return json({ error: 'Debes enviar ambas coordenadas o ninguna.' }, 422)
+    if (Number.isNaN(latitude) || Number.isNaN(longitude)) return json({ error: 'Las coordenadas no corresponden a una ubicación válida de la zona de Piura.' }, 422)
     if (!incidentAt || Number.isNaN(Date.parse(incidentAt)) || Date.parse(incidentAt) > Date.now() + 60000) return json({ error: 'Indica una fecha y hora válida del hecho.' }, 422)
     const isPrivate = category === 'ayuda_privada' ? 1 : 0
     const id = crypto.randomUUID()
