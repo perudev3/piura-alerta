@@ -93,3 +93,6 @@
 .admin-private{font-size:10px;color:#95651b;background:#fff8ed;padding:8px;border-radius:5px}
 .admin-help-note,.admin-empty{font-size:11px;color:#82919a;margin:0}
 @media(max-width:760px){.data-grid{grid-template-columns:1fr}.admin-stats{grid-template-columns:repeat(2,1fr)}.admin-item{flex-direction:column}.admin-actions{width:100%}.admin-actions button{flex:1}.admin-toolbar{align-items:flex-start}.admin-toolbar strong{width:100%}}
+
+.map-data-status{display:block;margin-top:8px;color:#536779;font-size:12px;line-height:1.5}
+.map-disclaimer{margin:12px 0 0;color:#687786;font-size:12px;line-height:1.6}
