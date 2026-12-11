@@ -97,3 +97,14 @@
 
 .map-data-status{display:block;margin-top:8px;color:#536779;font-size:12px;line-height:1.5}
 .map-disclaimer{margin:12px 0 0;color:#687786;font-size:12px;line-height:1.6}
+
+/* PIURA ALERTA: panel privado y herramientas del mapa */
+.admin-only-page main > section:not(.admin-section){display:none!important}
+.admin-only-page .nav-links,.admin-only-page .nav-action,.admin-only-page .footer{display:none!important}
+.admin-back{margin-bottom:18px}
+.admin-back a{color:#2477a5;font-weight:700;text-decoration:none}
+.map-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}
+.map-legend{display:flex;align-items:center;gap:7px;color:#52616b;font-size:12px;flex-wrap:wrap}
+.map-legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:8px}
+.legend-report{background:#e35b4e}.legend-road{background:#d58a21}.legend-directory{background:#4a9bc5}
+@media(max-width:600px){.map-tools{align-items:flex-start}.map-legend{font-size:11px}.leaflet-control-layers{max-width:190px;font-size:12px}}
