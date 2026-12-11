@@ -12,6 +12,24 @@ const message = ref('')
 const error = ref('')
 const activeTab = ref('todos')
 const mapMarkers = []
+const officialAlerts = ref([])
+const roadStatuses = ref([])
+const directoryItems = ref([])
+const adminToken = ref(sessionStorage.getItem('pa_admin_token') || '')
+const adminLogged = ref(false)
+const adminBusy = ref(false)
+const adminError = ref('')
+const adminMessage = ref('')
+const adminReports = ref([])
+const adminHelp = ref([])
+const adminAlerts = ref([])
+const adminDirectory = ref([])
+const adminRoads = ref([])
+const adminStatus = ref('pending')
+const alertForm = ref({title:'',message:'',authority:'',source_url:'',severity:'moderada',district:'',area_text:'',status:'draft'})
+const directoryForm = ref({name:'',category:'hospital',address:'',district:'',phone:'',latitude:'',longitude:'',source_name:'',source_url:''})
+const roadForm = ref({title:'',description:'',district:'',location_text:'',latitude:'',longitude:'',status:'blocked',source_name:'',source_url:'',expires_at:''})
+
 let map
 
 const form = ref({
@@ -124,6 +142,41 @@ async function onFiles(event) {
     compressingPhotos.value = false
   }
 }
+
+async function loadPublicData() {
+ if(!API)return
+ try {
+  const [a,r,d]=await Promise.all([fetch(API+'/api/official-alerts').then(x=>x.json()),fetch(API+'/api/road-status').then(x=>x.json()),fetch(API+'/api/directory').then(x=>x.json())])
+  officialAlerts.value=a.alerts||[];roadStatuses.value=r.items||[];directoryItems.value=d.items||[]
+ } catch(e){console.warn('Complementary data unavailable',e)}
+}
+async function adminRequest(path,options={}) {
+ const res=await fetch(API+path,{...options,headers:{'Content-Type':'application/json',Authorization:'Bearer '+adminToken.value,...(options.headers||{})}})
+ const data=await res.json().catch(()=>({}))
+ if(!res.ok)throw new Error(data.error||'No se pudo completar la operación.')
+ return data
+}
+async function loadAdmin() {
+ adminBusy.value=true;adminError.value=''
+ try {
+  const [r,h,a,d,w]=await Promise.all([adminRequest('/api/admin/reports?status='+adminStatus.value),adminRequest('/api/admin/help-requests'),adminRequest('/api/admin/alerts'),adminRequest('/api/admin/directory'),adminRequest('/api/admin/roads')])
+  adminReports.value=r.reports||[];adminHelp.value=h.requests||[];adminAlerts.value=a.alerts||[];adminDirectory.value=d.items||[];adminRoads.value=w.items||[]
+  adminLogged.value=true;sessionStorage.setItem('pa_admin_token',adminToken.value)
+ } catch(e){adminLogged.value=false;sessionStorage.removeItem('pa_admin_token');adminError.value=e.message}
+ finally{adminBusy.value=false}
+}
+async function adminLogin(){if(!adminToken.value.trim()){adminError.value='Ingresa la clave administrativa.';return}await loadAdmin()}
+function adminLogout(){adminLogged.value=false;adminToken.value='';sessionStorage.removeItem('pa_admin_token')}
+async function reviewReport(item,status){try{await adminRequest('/api/admin/reports/'+item.id,{method:'PATCH',body:JSON.stringify({status})});adminMessage.value='Moderación guardada.';await loadAdmin();await loadReports()}catch(e){adminError.value=e.message}}
+async function updateHelp(item,status){try{await adminRequest('/api/admin/help-requests/'+item.id,{method:'PATCH',body:JSON.stringify({status,internal_notes:item.internal_notes||''})});await loadAdmin()}catch(e){adminError.value=e.message}}
+async function createAlert(){try{await adminRequest('/api/admin/alerts',{method:'POST',body:JSON.stringify({...alertForm.value,starts_at:Math.floor(Date.now()/1000)})});alertForm.value={title:'',message:'',authority:'',source_url:'',severity:'moderada',district:'',area_text:'',status:'draft'};adminMessage.value='Alerta guardada.';await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
+async function setAlertStatus(item,status){try{await adminRequest('/api/admin/alerts/'+item.id,{method:'PATCH',body:JSON.stringify({status})});await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
+async function createDirectoryItem(){try{await adminRequest('/api/admin/directory',{method:'POST',body:JSON.stringify(directoryForm.value)});directoryForm.value={name:'',category:'hospital',address:'',district:'',phone:'',latitude:'',longitude:'',source_name:'',source_url:''};adminMessage.value='Contacto guardado.';await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
+async function toggleDirectory(item){try{await adminRequest('/api/admin/directory/'+item.id,{method:'PATCH',body:JSON.stringify({is_active:!item.is_active})});await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
+async function createRoadStatus(){try{await adminRequest('/api/admin/roads',{method:'POST',body:JSON.stringify({...roadForm.value,expires_at:roadForm.value.expires_at?Math.floor(new Date(roadForm.value.expires_at).getTime()/1000):null})});roadForm.value={title:'',description:'',district:'',location_text:'',latitude:'',longitude:'',status:'blocked',source_name:'',source_url:'',expires_at:''};adminMessage.value='Estado de vía guardado.';await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
+async function changeRoad(item,status){try{await adminRequest('/api/admin/roads/'+item.id,{method:'PATCH',body:JSON.stringify({status})});await loadAdmin();await loadPublicData()}catch(e){adminError.value=e.message}}
+async function confirmReport(item,confirmation){try{const res=await fetch(API+'/api/reports/'+item.id+'/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirmation})});const data=await res.json();if(!res.ok)throw new Error(data.error||'No se pudo registrar.');await loadReports();message.value='Gracias por actualizar la información.'}catch(e){error.value=e.message}}
+
 function useLocation() {
   error.value = ''
   if (!navigator.geolocation) {
@@ -187,6 +240,8 @@ onMounted(() => {
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map)
   L.marker([-5.1945, -80.6328]).addTo(map).bindPopup('Centro de Piura · referencia')
   loadReports()
+  loadPublicData()
+  if (adminToken.value) loadAdmin()
 })
 onBeforeUnmount(() => { if (map) map.remove() })
 </script>
