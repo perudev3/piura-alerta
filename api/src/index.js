@@ -20,8 +20,12 @@ async function handle(req,env){
  if(m==='OPTIONS')return new Response(null,{status:204});
  if(p==='/api/health'&&m==='GET'){await env.DB.prepare('SELECT 1 AS ok').first();return json({ok:true,service:'piura-alerta-api',database:'connected',checked_at:now()});}
  if(p==='/api/reports'&&m==='GET'){
-  const r=await env.DB.prepare("SELECT id,category,description,district,location_text,latitude,longitude,incident_at,created_at,confirmations_count,photo_keys FROM reports WHERE status='approved' AND is_private=0 ORDER BY created_at DESC LIMIT 100").all();
-  return json({reports:(r.results||[]).map(({photo_keys,...x})=>{let paths=[];try{paths=JSON.parse(photo_keys||'[]')}catch{}return {...x,photos:paths.map(x=>new URL(x,req.url).toString())};})});
+  const r=await env.DB.prepare("SELECT id,category,description,district,location_text,latitude,longitude,incident_at,created_at,confirmations_count FROM reports WHERE status='approved' AND is_private=0 ORDER BY created_at DESC LIMIT 100").all();
+  const reports=r.results||[];
+  const images=reports.length?await env.DB.prepare("SELECT id,report_id FROM report_images WHERE report_id IN (SELECT id FROM reports WHERE status='approved' AND is_private=0) ORDER BY created_at ASC").all():{results:[]};
+  const byReport={};
+  for(const image of images.results||[]){(byReport[image.report_id]??=[]).push(new URL('/api/images/'+image.id,req.url).toString());}
+  return json({reports:reports.map(report=>({...report,photos:byReport[report.id]||[]}))});
  }
  if(p==='/api/official-alerts'&&m==='GET'){const r=await env.DB.prepare("SELECT id,title,message,authority,source_url,severity,district,area_text,starts_at,ends_at,created_at FROM official_alerts WHERE status='published' AND starts_at<=? AND (ends_at IS NULL OR ends_at>?) ORDER BY starts_at DESC LIMIT 50").bind(now(),now()).all();return json({alerts:r.results||[]});}
  if(p==='/api/directory'&&m==='GET'){const r=await env.DB.prepare('SELECT id,name,category,address,district,phone,latitude,longitude,source_name,source_url,verified_at FROM emergency_directory WHERE is_active=1 ORDER BY category,name LIMIT 200').all();return json({items:r.results||[]});}
