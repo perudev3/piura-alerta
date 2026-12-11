@@ -58,7 +58,7 @@ async function handle(request, env) {
     })
     return json({ reports })
   }
-  const imageMatch = url.pathname.match(/^\\/api\\/images\\/([a-f0-9-]+)$/i)
+  const imageMatch = url.pathname.match(/^\/api\/images\/([a-f0-9-]+)$/i)
   if (imageMatch && request.method === 'GET') {
     const image = await env.DB.prepare(`SELECT i.image_data, i.mime_type
       FROM report_images i
