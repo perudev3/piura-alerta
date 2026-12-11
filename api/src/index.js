@@ -43,8 +43,30 @@ async function handle(request, env) {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204 })
   if (url.pathname === '/api/health' && request.method === 'GET') return json({ ok: true, service: 'piura-alerta-api' })
   if (url.pathname === '/api/reports' && request.method === 'GET') {
-    const result = await env.DB.prepare("SELECT id, category, description, district, location_text, latitude, longitude, incident_at, created_at FROM reports WHERE status = 'approved' AND is_private = 0 ORDER BY created_at DESC LIMIT 100").all()
-    return json({ reports: result.results || [] })
+    const result = await env.DB.prepare("SELECT id, category, description, district, location_text, latitude, longitude, incident_at, created_at, photo_keys FROM reports WHERE status = 'approved' AND is_private = 0 ORDER BY created_at DESC LIMIT 100").all()
+    const origin = new URL(request.url).origin
+    const reports = (result.results || []).map(({ photo_keys, ...item }) => {
+      let keys = []
+      try { keys = JSON.parse(photo_keys || '[]') } catch {}
+      return { ...item, photos: keys.map((_, index) => origin + '/api/reports/' + item.id + '/photos/' + index) }
+    })
+    return json({ reports })
+  }
+  const photoMatch = url.pathname.match(/^\\/api\\/reports\\/([a-f0-9-]+)\\/photos\\/(\\d+)$/i)
+  if (photoMatch && request.method === 'GET') {
+    const report = await env.DB.prepare("SELECT photo_keys FROM reports WHERE id = ? AND status = 'approved' AND is_private = 0").bind(photoMatch[1]).first()
+    if (!report) return json({ error: 'Fotografía no disponible.' }, 404)
+    let keys = []
+    try { keys = JSON.parse(report.photo_keys || '[]') } catch {}
+    const key = keys[Number(photoMatch[2])]
+    if (!key) return json({ error: 'Fotografía no disponible.' }, 404)
+    const object = await env.PHOTOS.get(key)
+    if (!object) return json({ error: 'Fotografía no disponible.' }, 404)
+    const headers = new Headers()
+    object.writeHttpMetadata(headers)
+    headers.set('Cache-Control', 'public, max-age=300')
+    headers.set('X-Content-Type-Options', 'nosniff')
+    return new Response(object.body, { headers })
   }
   if (url.pathname === '/api/reports' && request.method === 'POST') {
     const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
@@ -65,7 +87,7 @@ async function handle(request, env) {
     if (!allowedCategories.has(category)) return json({ error: 'Selecciona una categoría válida.' }, 422)
     if (description.length < 20) return json({ error: 'La descripción debe tener al menos 20 caracteres.' }, 422)
     if (!district && !location) return json({ error: 'Indica el distrito o una referencia de ubicación.' }, 422)
-    if (Number.isNaN(latitude) || Number.isNaN(longitude)) return json({ error: 'Las coordenadas no corresponden a una ubicación válida de la zona de Piura.' }, 422)
+    if ((latitude === null) !== (longitude === null)) return json({ error: 'Debes enviar ambas coordenadas o ninguna.' }, 422)\n    if (Number.isNaN(latitude) || Number.isNaN(longitude)) return json({ error: 'Las coordenadas no corresponden a una ubicación válida de la zona de Piura.' }, 422)
     if (!incidentAt || Number.isNaN(Date.parse(incidentAt)) || Date.parse(incidentAt) > Date.now() + 60000) return json({ error: 'Indica una fecha y hora válida del hecho.' }, 422)
     const isPrivate = category === 'ayuda_privada' ? 1 : 0
     const id = crypto.randomUUID()
@@ -74,7 +96,7 @@ async function handle(request, env) {
     const keys = await uploadPhotos(photos, env, id)
     await env.DB.prepare(`INSERT INTO reports (id, category, description, district, location_text, latitude, longitude, incident_at, contact_name, contact_phone, photo_keys, status, is_private, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`)
-      .bind(id, category, description, district, location, latitude, longitude, new Date(incidentAt).toISOString(), clean(form.get('contact_name'),100), clean(form.get('contact_phone'),30), JSON.stringify(keys), isPrivate, now, now).run()
+      .bind(id, category, description, district, location || district, latitude, longitude, new Date(incidentAt).toISOString(), clean(form.get('contact_name'),100), clean(form.get('contact_phone'),30), JSON.stringify(keys), isPrivate, now, now).run()
     await env.DB.prepare('INSERT INTO rate_limits (ip_hash, created_at) VALUES (?, ?)').bind(ipHash, now).run()
     return json({ ok: true, id, status: 'pending', message: isPrivate ? 'Tu solicitud privada fue recibida y quedó pendiente de revisión.' : 'Tu reporte fue recibido y quedó pendiente de revisión. No será visible hasta que sea aprobado.' }, 201)
   }
@@ -108,7 +130,7 @@ export default {
       return new Response(response.body, { status: response.status, headers: merged })
     } catch (error) {
       console.error('API error', error)
-      return json({ error: error instanceof Error ? error.message : 'Error interno.' }, 500, headers)
+      return json({ error: 'Ocurrió un error interno al procesar la solicitud. Intenta nuevamente.' }, 500, headers)
     }
   }
 }
