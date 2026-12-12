@@ -12,6 +12,24 @@ const compressingPhotos = ref(false)
 const message = ref('')
 const error = ref('')
 const activeTab = ref('todos')
+const mapScope = ref('nearby')
+const mapLocationStatus = ref('Detectando tu zona…')
+const mapZone = ref('Piura')
+const mapCenter = ref({ lat: -5.1945, lon: -80.6328 })
+const MAP_RADIUS_METERS = 15000
+const mapZones = {
+  'Piura': { lat: -5.1945, lon: -80.6328 },
+  'Castilla': { lat: -5.2000, lon: -80.6230 },
+  'Veintiséis de Octubre': { lat: -5.1660, lon: -80.6700 },
+  'Catacaos': { lat: -5.2667, lon: -80.6740 },
+  'Sullana': { lat: -4.9039, lon: -80.6853 },
+  'Tambogrande': { lat: -4.9260, lon: -80.3410 },
+  'Paita': { lat: -5.0890, lon: -81.1140 },
+  'Sechura': { lat: -5.5560, lon: -80.8220 },
+  'La Unión': { lat: -5.3970, lon: -80.7420 },
+  'Chulucanas': { lat: -5.0920, lon: -80.1630 }
+}
+let mapUserMarker = null
 let reportLayer, roadLayer, directoryLayer, alertLayer, osmFacilityLayer
 const osmFacilityCount = ref(0)
 const osmFacilityStatus = ref('Cargando puntos de referencia…')
@@ -85,10 +103,28 @@ async function loadReports() {
     loadingReports.value = false
   }
 }
+function distanceMeters(a, b) {
+  const rad = value => value * Math.PI / 180
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon)
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2
+  return 6371000 * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x))
+}
+function isInsideMapZone(item) {
+  if (mapScope.value === 'all') return true
+  const lat = Number(item.latitude), lon = Number(item.longitude)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false
+  return distanceMeters(mapCenter.value, { lat, lon }) <= MAP_RADIUS_METERS
+}
+const mapVisibleCounts = computed(() => ({
+  reports: reports.value.filter(isInsideMapZone).length,
+  roads: roadStatuses.value.filter(isInsideMapZone).length,
+  directory: directoryItems.value.filter(isInsideMapZone).length,
+  alerts: officialAlerts.value.filter(isInsideMapZone).length
+}))
 function updateMarkers() {
   if (!map) return
   ;[reportLayer, roadLayer, directoryLayer, alertLayer].forEach(layer => layer?.clearLayers())
-  reports.value.forEach(item => {
+  reports.value.filter(isInsideMapZone).forEach(item => {
     const lat = Number(item.latitude), lon = Number(item.longitude)
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
     const label = categories.find(x => x.value === item.category)?.label || 'Reporte ciudadano'
@@ -96,7 +132,7 @@ function updateMarkers() {
       .bindPopup('<strong>Reporte ciudadano aprobado</strong><br>' + escapeHtml(label) + '<br>' + escapeHtml(item.location_text || item.district || 'Piura') + '<br><small>Hecho: ' + escapeHtml(formatDate(item.incident_at)) + '</small><br>' + escapeHtml(item.description || '').slice(0, 240))
       .addTo(reportLayer)
   })
-  roadStatuses.value.forEach(item => {
+  roadStatuses.value.filter(isInsideMapZone).forEach(item => {
     const lat = Number(item.latitude), lon = Number(item.longitude)
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
     const color = item.status === 'blocked' ? '#c0392b' : item.status === 'affected' ? '#d58a21' : item.status === 'passable' ? '#159a78' : '#657786'
@@ -104,14 +140,14 @@ function updateMarkers() {
       .bindPopup('<strong>Estado de vía · ' + escapeHtml(item.status) + '</strong><br>' + escapeHtml(item.title) + '<br>' + escapeHtml(item.location_text) + '<br><small>Fuente: ' + escapeHtml(item.source_name || 'No indicada') + ' · Observado: ' + escapeHtml(formatDate(item.observed_at)) + '</small>')
       .addTo(roadLayer)
   })
-  officialAlerts.value.forEach(item => {
+  officialAlerts.value.filter(isInsideMapZone).forEach(item => {
     const lat = Number(item.latitude), lon = Number(item.longitude)
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
     L.circleMarker([lat, lon], { radius: 11, color: '#7b3fa1', fillColor: '#9b59b6', fillOpacity: .92, weight: 2 })
       .bindPopup('<strong>Alerta oficial · ' + escapeHtml(item.severity) + '</strong><br>' + escapeHtml(item.title) + '<br>' + escapeHtml(item.authority) + '<br>' + escapeHtml(item.area_text || item.district || 'Piura') + '<br><small>Inicio: ' + escapeHtml(formatDate(item.starts_at)) + '</small><br><a href="' + escapeHtml(item.source_url) + '" target="_blank" rel="noreferrer">Consultar fuente oficial</a>')
       .addTo(alertLayer)
   })
-  directoryItems.value.forEach(item => {
+  directoryItems.value.filter(isInsideMapZone).forEach(item => {
     const lat = Number(item.latitude), lon = Number(item.longitude)
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return
     L.circleMarker([lat, lon], { radius: 7, color: '#2477a5', fillColor: '#4a9bc5', fillOpacity: .9, weight: 2 })
@@ -119,19 +155,59 @@ function updateMarkers() {
       .addTo(directoryLayer)
   })
 }
-function locateMapUser() {
-  if (!navigator.geolocation) { error.value = 'Este navegador no permite obtener tu ubicación.'; return }
-  navigator.geolocation.getCurrentPosition(position => {
-    const point = [position.coords.latitude, position.coords.longitude]
-    map?.setView(point, 16)
-    L.circleMarker(point, { radius: 10, color: '#145da0', fillColor: '#3b82c4', fillOpacity: .95 }).addTo(map)
-      .bindPopup('Tu ubicación actual · solo visible en este navegador').openPopup()
-  }, () => { error.value = 'No se pudo obtener tu ubicación. Revisa los permisos del navegador.' }, { enableHighAccuracy: true, timeout: 12000 })
+function applyMapZone(center, label, zoom = 12) {
+  mapCenter.value = center
+  mapZone.value = label
+  mapScope.value = 'nearby'
+  mapLocationStatus.value = 'Mostrando información en un radio aproximado de 15 km de ' + label + '.'
+  map?.setView([center.lat, center.lon], zoom)
+  updateMarkers()
+  loadOSMFacilities(center)
 }
-async function loadOSMFacilities() {
+function selectMapZone(zone) {
+  const center = mapZones[zone]
+  if (!center) return
+  mapUserMarker?.remove()
+  mapUserMarker = null
+  applyMapZone(center, zone, 12)
+}
+function showAllMapRegion() {
+  mapScope.value = 'all'
+  mapLocationStatus.value = 'Mostrando todos los registros con ubicación de la región.'
+  map?.setView([-5.20, -80.63], 9)
+  updateMarkers()
+  loadOSMFacilities(mapCenter.value)
+}
+function showMyMapZone() {
+  mapScope.value = 'nearby'
+  mapLocationStatus.value = 'Mostrando información cercana a ' + mapZone.value + '.'
+  map?.setView([mapCenter.value.lat, mapCenter.value.lon], 12)
+  updateMarkers()
+  loadOSMFacilities(mapCenter.value)
+}
+function locateMapUser(silent = false) {
+  if (!navigator.geolocation) {
+    mapLocationStatus.value = 'Tu navegador no permite detectar la ubicación. Elige tu zona manualmente.'
+    if (!silent) error.value = 'Este navegador no permite obtener tu ubicación.'
+    return
+  }
+  mapLocationStatus.value = 'Solicitando ubicación del dispositivo…'
+  navigator.geolocation.getCurrentPosition(position => {
+    const center = { lat: position.coords.latitude, lon: position.coords.longitude }
+    mapUserMarker?.remove()
+    mapUserMarker = L.circleMarker([center.lat, center.lon], { radius: 10, color: '#145da0', fillColor: '#3b82c4', fillOpacity: .95, weight: 3 }).addTo(map)
+      .bindPopup('Tu ubicación actual · solo visible en este navegador')
+    applyMapZone(center, 'tu ubicación', 12)
+  }, () => {
+    mapLocationStatus.value = 'No se pudo detectar tu ubicación. Elige tu distrito o activa la ubicación.'
+    if (!silent) error.value = 'No se pudo obtener tu ubicación. Revisa los permisos del navegador.'
+    loadOSMFacilities(mapCenter.value)
+  }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 300000 })
+}
+async function loadOSMFacilities(center = mapCenter.value) {
   if (!map || !osmFacilityLayer) return
   osmFacilityStatus.value = 'Consultando servicios y equipamientos cartográficos…'
-  const bbox = '-5.235,-80.690,-5.145,-80.570'
+  const dLat = 0.14, dLon = 0.17\n  const bbox = [center.lat - dLat, center.lon - dLon, center.lat + dLat, center.lon + dLon].join(',')
   const query = `[out:json][timeout:20];(node["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox});way["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox});relation["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox}););out center tags;`
   const endpoints = ['https://overpass-api.de/api/interpreter?data=', 'https://overpass.kumi.systems/api/interpreter?data=']
   let data
@@ -337,9 +413,10 @@ onMounted(() => {
   alertLayer = L.layerGroup().addTo(map)
   osmFacilityLayer = L.layerGroup().addTo(map)
   L.control.layers(null, { 'Reportes ciudadanos aprobados': reportLayer, 'Estados de vías revisados': roadLayer, 'Directorio verificado': directoryLayer, 'Alertas oficiales con ubicación': alertLayer, 'Servicios cartográficos OSM (no oficiales)': osmFacilityLayer }, { collapsed: true, position: 'topright' }).addTo(map)
-  loadOSMFacilities()
   loadReports()
   loadPublicData()
+  if (!isAdminRoute) locateMapUser(true)
+  else loadOSMFacilities(mapCenter.value)
   if (isAdminRoute && adminToken.value) loadAdmin()
 })
 onBeforeUnmount(() => { if (map) map.remove() })
@@ -387,7 +464,7 @@ onBeforeUnmount(() => { if (map) map.remove() })
       </div></section>
       <section class="section map-section" id="mapa"><div class="container">
         <div class="section-heading"><div><div class="eyebrow">UBICACIÓN</div><h2>Piura en el mapa</h2><p>Visualiza reportes revisados, estados viales y servicios cercanos registrados en OpenStreetMap.</p><small class="map-data-status">{{ osmFacilityStatus }}</small></div><span class="map-label"><span class="map-dot"></span> OpenStreetMap</span></div>
-        <div class="map-tools"><button type="button" class="location-button" @click="locateMapUser">◎ Centrar en mi ubicación</button><span class="map-legend"><i class="legend-report"></i> Reportes <i class="legend-road"></i> Vías <i class="legend-directory"></i> Directorio</span></div><div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa interactivo de reportes ciudadanos aprobados, estados viales y servicios de ayuda"></div><div class="map-caption">Piura · {{ osmFacilityCount }} puntos OSM · {{ reports.length }} reportes aprobados · {{ roadStatuses.length }} estados viales · {{ directoryItems.length }} puntos del directorio · {{ officialAlerts.length }} alertas oficiales</div></div><p class="map-disclaimer">Activa o desactiva capas desde el control del mapa. Los reportes solo aparecen después de aprobación; las vías y el directorio requieren coordenadas registradas. Las alertas sin coordenadas no se ubican artificialmente. OpenStreetMap aporta referencias comunitarias, no confirma disponibilidad ni seguridad. Comprueba siempre fuente y fecha antes de desplazarte.</p>
+        <div class="map-tools map-zone-tools"><div class="map-zone-actions"><button type="button" class="location-button" @click="locateMapUser()">◎ Usar mi ubicación</button><button type="button" class="map-scope-button" :class="{selected:mapScope==='nearby'}" @click="showMyMapZone">Mi zona</button><button type="button" class="map-scope-button" :class="{selected:mapScope==='all'}" @click="showAllMapRegion">Toda la región</button></div><label class="map-zone-select-label">Consultar otra zona <select class="map-zone-select" :value="mapZone in mapZones ? mapZone : ''" @change="selectMapZone($event.target.value)"><option value="" disabled>Elige un distrito</option><option v-for="zone in Object.keys(mapZones)" :key="zone" :value="zone">{{ zone }}</option></select></label><span class="map-legend"><i class="legend-report"></i> Reportes <i class="legend-road"></i> Vías <i class="legend-directory"></i> Directorio</span></div><p class="map-location-status">{{ mapLocationStatus }}</p><div class="map-frame"><div ref="mapElement" class="map-canvas" aria-label="Mapa interactivo de reportes ciudadanos aprobados, estados viales y servicios de ayuda"></div><div class="map-caption">{{ mapScope==='all' ? 'Toda la región' : 'Zona: '+mapZone }} · {{ osmFacilityCount }} puntos OSM · {{ mapVisibleCounts.reports }} reportes · {{ mapVisibleCounts.roads }} estados viales · {{ mapVisibleCounts.directory }} puntos del directorio · {{ mapVisibleCounts.alerts }} alertas oficiales</div></div><p class="map-disclaimer">Activa o desactiva capas desde el control del mapa. Los reportes solo aparecen después de aprobación; las vías y el directorio requieren coordenadas registradas. Las alertas sin coordenadas no se ubican artificialmente. OpenStreetMap aporta referencias comunitarias, no confirma disponibilidad ni seguridad. Comprueba siempre fuente y fecha antes de desplazarte.</p>
       </div></section>
       <section class="section reports-section" id="reportes"><div class="container">
         <div class="section-heading reports-heading"><div><div class="eyebrow">COMUNIDAD</div><h2>Reportes ciudadanos</h2><p>Solo se muestran reportes aprobados por moderación. Verifica siempre su fecha.</p></div><span class="count-chip">{{ reports.length }} reportes publicados</span></div>
