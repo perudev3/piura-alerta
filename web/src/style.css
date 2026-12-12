@@ -139,3 +139,21 @@
  .map-frame .leaflet-control-layers-expanded{min-width:215px;padding:10px 12px;font-size:12px}
  .map-caption{max-width:calc(100% - 24px);font-size:9px;line-height:1.4}
 }
+
+
+/* Filtro geográfico del mapa: controles de zona y ubicación */
+.map-zone-tools{align-items:flex-end}
+.map-zone-actions{display:flex;gap:7px;flex-wrap:wrap}
+.map-scope-button{border:1px solid #d7e2e7;background:#fff;color:#355364;border-radius:7px;padding:10px 12px;font:700 11px 'DM Sans',sans-serif;cursor:pointer}
+.map-scope-button.selected{border-color:#168465;background:#eaf7f1;color:#087a60}
+.map-zone-select-label{display:grid;gap:5px;color:#536779;font-size:10px;font-weight:700}
+.map-zone-select{min-width:170px;border:1px solid #d7e2e7;border-radius:7px;background:#fff;color:#294252;padding:10px;font:600 11px 'DM Sans',sans-serif}
+.map-location-status{margin:-3px 0 10px;color:#168465;font-size:11px;line-height:1.5}
+@media(max-width:600px){
+ .map-zone-tools{align-items:stretch}
+ .map-zone-actions{display:grid;grid-template-columns:1fr 1fr}
+ .map-zone-actions .location-button{grid-column:1/-1;width:100%}
+ .map-zone-select-label{width:100%}
+ .map-zone-select{width:100%}
+ .map-legend{width:100%}
+}
