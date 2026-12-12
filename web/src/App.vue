@@ -207,7 +207,8 @@ function locateMapUser(silent = false) {
 async function loadOSMFacilities(center = mapCenter.value) {
   if (!map || !osmFacilityLayer) return
   osmFacilityStatus.value = 'Consultando servicios y equipamientos cartográficos…'
-  const dLat = 0.14, dLon = 0.17\n  const bbox = [center.lat - dLat, center.lon - dLon, center.lat + dLat, center.lon + dLon].join(',')
+  const dLat = 0.14, dLon = 0.17
+  const bbox = [center.lat - dLat, center.lon - dLon, center.lat + dLat, center.lon + dLon].join(',')
   const query = `[out:json][timeout:20];(node["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox});way["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox});relation["amenity"~"hospital|clinic|doctors|fire_station|police|shelter"](${bbox}););out center tags;`
   const endpoints = ['https://overpass-api.de/api/interpreter?data=', 'https://overpass.kumi.systems/api/interpreter?data=']
   let data
